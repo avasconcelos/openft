@@ -1,0 +1,13 @@
+[package]
+name = "openft-audio"
+description = "Live audio capture for openft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+openft-core.workspace = true
+cpal.workspace = true
+hound.workspace = true
+thiserror.workspace = true

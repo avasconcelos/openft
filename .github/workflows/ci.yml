@@ -19,6 +19,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # cpal needs the ALSA headers on Linux.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       # ft8_lib uses C variable-length arrays, which MSVC's cl.exe rejects.
       - if: runner.os == 'Windows'
         run: echo "CC=clang-cl" >> $env:GITHUB_ENV

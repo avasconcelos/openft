@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 hound.workspace = true
 thiserror.workspace = true
+realfft.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

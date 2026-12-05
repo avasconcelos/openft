@@ -13,5 +13,8 @@ path = "src/main.rs"
 [dependencies]
 openft-core.workspace = true
 openft-decoder-ft8lib.workspace = true
+openft-audio.workspace = true
+openft-clock.workspace = true
+ctrlc.workspace = true
 clap.workspace = true
 hound.workspace = true
