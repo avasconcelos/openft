@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { addSlot, visible, type Filter, type Row, type Slot } from "./history";
 import { Waterfall } from "./Waterfall";
+import { advance, callCq, isEvenSlot, message, replyTo, sent, type Qso } from "./qso";
+import { OutputDrawer, TxBar } from "./Tx";
 import { PALETTES } from "./waterfall";
 
 const THEMES: [string, string][] = [
@@ -31,6 +33,17 @@ export function App() {
   const [holdTx, setHoldTx] = useState(() => stored("hold-tx", "0") === "1");
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [qso, setQso] = useState<Qso | null>(null);
+  const [onAir, setOnAir] = useState<string | null>(null);
+  const [txLog, setTxLog] = useState<{ slotMs: number; message: string }[]>([]);
+  const [lastDone, setLastDone] = useState<string | null>(null);
+  const [txError, setTxError] = useState<string | null>(null);
+  const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
+  const [power, setPower] = useState(() => Number(stored("power", "20")));
+  const qsoRef = useRef<Qso | null>(null);
+  qsoRef.current = qso;
+  const onAirRef = useRef<string | null>(null);
+  onAirRef.current = onAir;
   const drawLine = useRef<((binHz: number, bins: number[]) => void) | null>(null);
 
   useEffect(() => {
@@ -38,11 +51,12 @@ export function App() {
     localStorage.setItem("openft-theme", theme);
   }, [theme]);
   useEffect(() => {
-    for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["hold-tx", holdTx]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
+    for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["drawer-out", outOpen], ["hold-tx", holdTx]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
     localStorage.setItem("openft-wf-colors", colors);
+    localStorage.setItem("openft-power", String(power));
     localStorage.setItem("openft-rx", String(rxHz));
     localStorage.setItem("openft-tx", String(txHz));
-  }, [advanced, drawer, holdTx, rxHz, txHz, colors]);
+  }, [advanced, drawer, outOpen, holdTx, rxHz, txHz, colors, power]);
 
   useEffect(() => {
     const unlisten = [
@@ -53,10 +67,29 @@ export function App() {
         else setHistory((h) => addSlot(h, e));
       }),
       api.onClock(setClock),
+      api.onTx((e) => {
+        if (e.kind === "onAir") {
+          setOnAir(e.message);
+          setTxLog((l) => [...l, { slotMs: e.slotMs, message: e.message }].slice(-50));
+        } else if (e.kind === "off") {
+          const q = qsoRef.current;
+          if (q && onAirRef.current && sent(q, onAirRef.current).done) {
+            api.txHalt();
+            setLastDone(q.dx);
+            setQso(null);
+          }
+          setOnAir(null);
+        } else if (e.kind === "halted") {
+          setTxError(e.reason);
+          setQso(null);
+          setOnAir(null);
+        }
+      }),
     ];
     api.getSettings().then(async (s) => {
       setSettings(s);
       if (s.callsign && s.input) await api.startListening(s.input).catch((err) => setLost(String(err)));
+      if (s.output) await api.openOutput(s.output, Number(stored("power", "20")) / 100).catch((err) => setTxError(String(err)));
     });
     return () => unlisten.forEach((p) => p.then((f) => f()));
   }, []);
@@ -70,6 +103,55 @@ export function App() {
   const band = useMemo(() => visible(history, filter, myCall), [history, filter, myCall]);
   const mine = useMemo(() => visible(history, "rx", myCall, rxHz).slice(-12), [history, myCall, rxHz]);
   const markers = useMemo(() => (history.length ? visible(history.slice(-1), "all", myCall)[0]?.rows.filter((r) => r.info.call) ?? [] : []), [history, myCall]);
+
+  const me = useMemo(() => ({ call: myCall, grid: settings?.grid ?? "" }), [myCall, settings?.grid]);
+
+  // auto-sequence: each new slot may move the contact on (never starts a transmission)
+  useEffect(() => {
+    const q = qsoRef.current;
+    const last = history.at(-1);
+    if (!q || q.done || !last) return;
+    const heard = last.decodes.map((d) => ({ ...d, slotMs: last.startMs }));
+    const next = advance(q, heard, me);
+    if (next === q) return;
+    setQso(next);
+    if (next.done) {
+      api.txHalt();
+      setLastDone(next.dx);
+      setQso(null);
+    } else api.txUpdate(message(next, me));
+  }, [history, me]);
+
+  const txBlocked =
+    !settings?.output ? "Escolha a saída de áudio do rádio nas configurações" :
+    !me.grid ? "Coloque seu grid nas configurações" :
+    clock?.ok === false ? "Acerte o relógio do computador antes de transmitir" : null;
+
+  const startTx = (q: Qso) => {
+    if (txBlocked) return setTxError(txBlocked);
+    setTxError(null);
+    setLastDone(null);
+    setQso(q);
+    api.txStart(message(q, me), q.freq, q.even).catch((err) => {
+      setTxError(String(err));
+      setQso(null);
+    });
+  };
+  const callCqNow = () => {
+    const nextSlot = (Math.floor(Date.now() / 15_000) + 1) * 15_000;
+    startTx(callCq(txHz, isEvenSlot(nextSlot)));
+  };
+  const reply = (r: Row) => {
+    const q = replyTo(r, me);
+    if (!q || q.done) return;
+    const freq = holdTx ? txHz : Math.round(r.freq);
+    if (!holdTx) setTxHz(freq);
+    startTx({ ...q, freq });
+  };
+  const stopTx = () => {
+    api.txHalt();
+    setQso(null);
+  };
 
   const pick = (freq: number, shift: boolean) => {
     if (shift) return setTxHz(freq);
@@ -120,22 +202,21 @@ export function App() {
             </div>
             <button className="ghost" onClick={() => setHistory([])}>Limpar</button>
           </header>
-          <DecodeList slots={band} selected={selected} onPick={choose} empty={history.length ? "Nada com esse filtro ainda." : "Os contatos aparecem aqui a cada 15 segundos."} />
+          <DecodeList slots={band} selected={selected} onPick={choose} onReply={reply} empty={history.length ? "Nada com esse filtro ainda." : "Os contatos aparecem aqui a cada 15 segundos."} />
         </section>
         <section className="pane">
           <header><h2>Sua frequência</h2><span className="raw mono">{rxHz} Hz</span></header>
-          <DecodeList slots={mine} selected={selected} onPick={choose} empty="Clique no waterfall ou numa estação para escolher onde escutar." />
+          <SentList log={txLog} />
+          <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty="Clique no waterfall ou numa estação para escolher onde escutar." />
         </section>
-        <div />
+        <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} power={power} onPower={(v) => {
+          setPower(v);
+          api.txGain(v / 100).catch(() => {});
+        }} />
       </main>
 
-      <footer className="txbar">
-        <div className="state"><span className="led" />Só ouvindo</div>
-        <div className="flow"><div className="nextmsg"><small>Transmitir chega na próxima versão</small></div></div>
-        <div className="acts">
-          <button className="btn go" disabled title="Ainda não transmite">Chamar CQ</button>
-        </div>
-      </footer>
+      <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir} lastDone={lastDone}
+        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} />
 
       {settings && (editing || !settings.callsign || !settings.input) && (
         <Setup initial={settings} onCancel={settings.callsign && settings.input ? () => setEditing(false) : undefined} onDone={async (s) => {
@@ -144,13 +225,31 @@ export function App() {
           setSettings(s);
           setLost(null);
           await api.startListening(s.input).catch((err) => setLost(String(err)));
+          if (s.output) await api.openOutput(s.output, power / 100).catch((err) => setTxError(String(err)));
         }} />
       )}
     </>
   );
 }
 
-function DecodeList({ slots, selected, onPick, empty }: { slots: ReturnType<typeof visible>; selected: string | null; onPick: (r: Row) => void; empty: string }) {
+/** Our own transmissions, newest last. */
+function SentList({ log }: { log: { slotMs: number; message: string }[] }) {
+  if (!log.length) return null;
+  return (
+    <div className="sent">
+      {log.slice(-4).map((t) => (
+        <div key={t.slotMs + t.message} className="msg tx">
+          <span className="t mono">{new Date(t.slotMs).toISOString().slice(11, 19)}</span>
+          <span className="d">TX</span>
+          <span className="mono">{t.message}</span>
+          <span />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: ReturnType<typeof visible>; selected: string | null; onPick: (r: Row) => void; onReply: (r: Row) => void; empty: string }) {
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   useEffect(() => {
@@ -167,7 +266,7 @@ function DecodeList({ slots, selected, onPick, empty }: { slots: ReturnType<type
         <div key={s.startMs + s.label}>
           <div className="slot-sep mono">{s.label.replace(/(\d\d)(\d\d)(\d\d)/, "$1:$2:$3")}</div>
           {s.rows.map((r, i) => (
-            <div key={i} className="row" aria-selected={!!r.info.call && r.info.call === selected} onClick={() => onPick(r)}>
+            <div key={i} className="row" aria-selected={!!r.info.call && r.info.call === selected} onClick={() => onPick(r)} onDoubleClick={() => onReply(r)} title="Clique duas vezes para responder">
               <span />
               <span className="call">{r.info.call ?? "—"}<span className="where">{r.info.grid ?? ""}</span></span>
               <span><span className={`tag k-${r.info.kind === "other" ? "qso" : r.info.kind}`}>{r.info.text}</span><span className="raw mono">{r.message}</span></span>
@@ -220,6 +319,9 @@ function InputDrawer({ open, onToggle, level }: { open: boolean; onToggle: () =>
 function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (s: api.Settings) => Promise<void>; onCancel?: () => void }) {
   const [callsign, setCallsign] = useState(initial.callsign);
   const [input, setInput] = useState(initial.input);
+  const [grid, setGrid] = useState(initial.grid);
+  const [output, setOutput] = useState(initial.output);
+  const [outputs, setOutputs] = useState<api.Input[] | null>(null);
   const [inputs, setInputs] = useState<api.Input[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -227,12 +329,17 @@ function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (
       setInputs(l);
       if (!l.some((i) => i.id === input)) setInput(l[0]?.id ?? "");
     }).catch((e) => setError(String(e)));
+    api.listOutputs().then((l) => {
+      setOutputs(l);
+      // same sound card as the input is the usual cable to the radio
+      if (!l.some((o) => o.id === output)) setOutput((l.find((o) => o.id === input.replace("alsa_input", "alsa_output")) ?? l[0])?.id ?? "");
+    }).catch((e) => setError(String(e)));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await onDone({ callsign: callsign.trim().toUpperCase(), input });
+      await onDone({ callsign: callsign.trim().toUpperCase(), grid: grid.trim().toUpperCase(), input, output });
     } catch (err) {
       setError(String(err));
     }
@@ -243,10 +350,17 @@ function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (
         <h2>{onCancel ? "Configurações" : "Vamos começar"}</h2>
         <p>Seu indicativo serve para destacar quem chamou você.</p>
         <label>Seu indicativo<input className="mono" value={callsign} onChange={(e) => setCallsign(e.target.value)} placeholder="PY2ABC" required autoFocus /></label>
+        <label>Seu grid (localizador)<input className="mono" value={grid} onChange={(e) => setGrid(e.target.value)} placeholder="GG66" pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?" title="4 ou 6 caracteres, ex.: GG66 ou GG66AB" /></label>
         <label>De onde vem o áudio do rádio
           <select value={input} onChange={(e) => setInput(e.target.value)} required>
             {inputs === null && <option>Procurando…</option>}
             {inputs?.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+          </select>
+        </label>
+        <label>Para onde vai o áudio que o rádio transmite
+          <select value={output} onChange={(e) => setOutput(e.target.value)}>
+            {outputs === null && <option>Procurando…</option>}
+            {outputs?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
         </label>
         {error && <span className="err">{error}</span>}

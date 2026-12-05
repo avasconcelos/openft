@@ -13,13 +13,13 @@ const CALL = /^(<[^>]+>|[A-Z0-9]{1,4}\/)?[A-Z0-9]{0,3}[0-9][A-Z0-9]*[A-Z](\/[A-Z
 const GRID = /^[A-R]{2}[0-9]{2}$/;
 const REPORT = /^R?[+-]\d+$/;
 
-const isCall = (t: string | undefined) => !!t && (CALL.test(t) || /^<.+>$/.test(t));
+export const isCall = (t: string | undefined) => !!t && (CALL.test(t) || /^<.+>$/.test(t));
 
 export function parse(message: string, myCall: string): Info {
   const t = message.trim().split(/\s+/);
   const me = myCall.trim().toUpperCase();
   const last = t.at(-1) ?? "";
-  const grid = GRID.test(last) ? last : null;
+  const grid = GRID.test(last) && last !== "RR73" ? last : null;
 
   if (t[0] === "CQ") {
     const target = t.length >= 4 || (t.length === 3 && !grid && isCall(t[2])) ? t[1] : null;
