@@ -24,6 +24,31 @@ pub struct DecodeOut {
     pub dt: f32,
     pub freq: f32,
     pub message: String,
+    /// Country of the station that sent the message (cty.dat name).
+    pub country: Option<String>,
+    /// Flag code for that country (flag-icons), e.g. "br".
+    pub flag: Option<String>,
+}
+
+/// The station that sent `message`: the call after CQ (and its target,
+/// if any), else the second word.
+pub fn sender_of(message: &str) -> Option<&str> {
+    let is_grid = |w: &str| {
+        let b = w.as_bytes();
+        w != "RR73"
+            && b.len() == 4
+            && b[..2].iter().all(|c| (b'A'..=b'R').contains(c))
+            && b[2..].iter().all(u8::is_ascii_digit)
+    };
+    let t: Vec<&str> = message.split_whitespace().collect();
+    match t.as_slice() {
+        ["CQ", _target, call, _grid] => Some(call),
+        ["CQ", call, last] if is_grid(last) => Some(call),
+        ["CQ", _target, call] => Some(call),
+        ["CQ", call] => Some(call),
+        [_, from, ..] => Some(from),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -45,6 +70,10 @@ pub enum Event {
     },
     /// The audio input dropped (`lost` holds the reason) or came back.
     Audio { lost: Option<String> },
+}
+
+fn country(message: &str) -> Option<&'static openft_core::Country> {
+    sender_of(message).and_then(openft_core::country_of)
 }
 
 /// Runs until `stop` is set or the event channel closes.
@@ -73,6 +102,8 @@ pub fn run(
                         snr: d.snr_db.round() as i32,
                         dt: d.dt_s,
                         freq: d.freq_hz,
+                        country: country(&d.message).map(|c| c.name.clone()),
+                        flag: country(&d.message).and_then(|c| c.flag.clone()),
                         message: d.message,
                     })
                     .collect(),
@@ -138,6 +169,16 @@ mod tests {
     use std::sync::Mutex;
 
     #[test]
+    fn sender_is_the_calling_station() {
+        assert_eq!(sender_of("CQ PY4KS GH80"), Some("PY4KS"));
+        assert_eq!(sender_of("CQ DX PY4KS GH80"), Some("PY4KS"));
+        assert_eq!(sender_of("CQ NA K1ABC FN42"), Some("K1ABC"));
+        assert_eq!(sender_of("CQ K1ABC"), Some("K1ABC"));
+        assert_eq!(sender_of("PY4KS K1ABC -10"), Some("K1ABC"));
+        assert_eq!(sender_of("TNX"), None);
+    }
+
+    #[test]
     fn pipeline_decodes_a_slot_and_draws_waterfall() {
         let rate = SLOT_SAMPLE_RATE;
         let signal =
@@ -176,9 +217,9 @@ mod tests {
         let (label, decodes) = slot.expect("a slot event");
         assert_eq!(label.len(), 6);
         assert!(
-            decodes
-                .iter()
-                .any(|d| d.message == "CQ PY2XYZ GG66" && (d.freq - 1500.0).abs() < 10.0),
+            decodes.iter().any(|d| d.message == "CQ PY2XYZ GG66"
+                && (d.freq - 1500.0).abs() < 10.0
+                && d.flag.as_deref() == Some("br")),
             "{decodes:?}"
         );
         let lines = events

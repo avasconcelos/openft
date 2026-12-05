@@ -1,3 +1,4 @@
+import { countryName } from "./country";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import type { Info } from "./message";
@@ -272,8 +273,8 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
           <div className="slot-sep mono">{s.label.replace(/(\d\d)(\d\d)(\d\d)/, "$1:$2:$3")}</div>
           {s.rows.map((r, i) => (
             <div key={i} className={`row${r.tx ? " sent" : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
-              <span />
-              <span className="call">{r.info.call ?? "—"}<span className="where">{r.info.grid ?? ""}</span></span>
+              {r.flag ? <span className={`flag fi fi-${r.flag}`} title={r.country ?? ""} /> : <span />}
+              <span className="call">{r.info.call ?? "—"}<span className="where">{[r.country && countryName(r.country, r.flag), r.info.grid].filter(Boolean).join(" · ")}</span></span>
               <span className={`text mono k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
               {r.tx ? <span className="txmark mono">TX</span> : <Bars snr={r.snr} />}
               {r.tx ? <span className="adv" /> : <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>}
