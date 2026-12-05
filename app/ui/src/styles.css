@@ -89,7 +89,8 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .tag.k-reply { color:var(--reply); background:color-mix(in srgb, var(--reply) 15%, transparent); }
 .tag.k-report { color:var(--qso); background:color-mix(in srgb, var(--qso) 15%, transparent); }
 .tag.k-bye, .tag.k-other { color:var(--muted); background:color-mix(in srgb, var(--muted) 12%, transparent); }
-.tag { cursor:help; }
+.row .text { font-size:13px; cursor:default; }
+.tip .tag { margin-bottom:4px; }
 /* tooltip with the plain-words explanation of a message */
 .tip {
   position:fixed; z-index:30; max-width:320px; padding:7px 10px; border-radius:8px; pointer-events:none;
