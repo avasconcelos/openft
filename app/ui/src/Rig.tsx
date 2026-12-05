@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as api from "./api";
 import { formatHz } from "./bands";
+import { t } from "./i18n";
 
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 export const NO_RIG: api.RigSettings = { model: 0, port: "", baud: 19200 };
@@ -27,7 +28,7 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
     setTest(null);
     try {
       const r = await api.rigConnect(value);
-      setTest(r?.kind === "state" ? { ok: true, text: `Rádio respondeu: ${formatHz(r.freqHz)} Hz, ${r.mode}` } : null);
+      setTest(r?.kind === "state" ? { ok: true, text: t("cat.answered", { freq: formatHz(r.freqHz), mode: r.mode }) } : null);
     } catch (e) {
       setTest({ ok: false, text: String(e) });
     } finally {
@@ -36,42 +37,42 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
   };
   return (
     <fieldset className="rig">
-      <legend>Rádio (CAT)</legend>
-      <label>Modelo
+      <legend>{t("cat.title")}</legend>
+      <label>{t("cat.model")}
         <select value={value.model} onChange={(e) => set({ model: Number(e.target.value), port: Number(e.target.value) === 2 ? "localhost:4532" : (value.port || ports[0]?.path || "") })}>
-          <option value={0}>Sem CAT (escolho a banda na mão)</option>
-          {models === null && <option disabled>Procurando…</option>}
+          <option value={0}>{t("cat.none")}</option>
+          {models === null && <option disabled>{t("cat.searching")}</option>}
           {makers.map(([maker, list]) => (
             <optgroup key={maker} label={maker}>{list.map((m) => <option key={m.id} value={m.id}>{maker} {m.name}</option>)}</optgroup>
           ))}
-          <optgroup label="Avançado"><option value={2}>Outro programa já abriu o rigctld (rede)</option></optgroup>
+          <optgroup label={t("cat.advanced")}><option value={2}>{t("cat.network")}</option></optgroup>
         </select>
       </label>
       {value.model > 0 && (
         <div className="row2">
           {network ? (
-            <label>Endereço<input className="mono" value={value.port} onChange={(e) => set({ port: e.target.value })} placeholder="localhost:4532" /></label>
+            <label>{t("cat.address")}<input className="mono" value={value.port} onChange={(e) => set({ port: e.target.value })} placeholder="localhost:4532" /></label>
           ) : (
             <>
-              <label>Porta
+              <label>{t("cat.port")}
                 <select value={value.port} onChange={(e) => set({ port: e.target.value })}>
-                  {ports.length === 0 && <option value="">Nenhuma porta serial encontrada</option>}
+                  {ports.length === 0 && <option value="">{t("cat.noPorts")}</option>}
                   {!ports.some((p) => p.path === value.port) && value.port && <option value={value.port}>{value.port}</option>}
                   {ports.map((p) => <option key={p.path} value={p.path}>{p.name}</option>)}
                 </select>
               </label>
-              <label className="baud">Velocidade
+              <label className="baud">{t("cat.baud")}
                 <select value={value.baud} onChange={(e) => set({ baud: Number(e.target.value) })}>
                   {BAUDS.map((b) => <option key={b} value={b}>{b}</option>)}
                 </select>
               </label>
             </>
           )}
-          <button type="button" className="btn plain" onClick={run} disabled={testing || !value.port}>{testing ? "Testando…" : "Testar"}</button>
+          <button type="button" className="btn plain" onClick={run} disabled={testing || !value.port}>{testing ? t("cat.testing") : t("cat.test")}</button>
         </div>
       )}
       {test && <span className={test.ok ? "ok" : "err"}>{test.text}</span>}
-      {value.model > 0 && <p>O openft só lê e muda a frequência. Transmitir continua pelo VOX. Feche o WSJT-X antes: os dois não usam a porta juntos.</p>}
+      {value.model > 0 && <p>{t("cat.note")}</p>}
     </fieldset>
   );
 }

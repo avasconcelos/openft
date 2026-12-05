@@ -1,33 +1,49 @@
-import { countryName } from "./country";
-import { LogView } from "./LogView";
-import { Menu } from "./Menu";
-import { BANDS, bandOf, dialOf, formatHz, isToday } from "./bands";
-import { NO_RIG, RigFields } from "./Rig";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
-import type { Info } from "./message";
+import { BANDS, bandOf, dialOf, formatHz, isToday } from "./bands";
+import { countryName } from "./country";
 import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
-import { Waterfall } from "./Waterfall";
+import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
+import { LogView } from "./LogView";
+import { Menu } from "./Menu";
+import { describe, type Info } from "./message";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
+import { NO_RIG } from "./Rig";
+import { radioName, SettingsScreen, usable, type Prefs, type Tab } from "./Settings";
 import { OutputDrawer, TxBar } from "./Tx";
-import { PALETTES } from "./waterfall-math";
+import { Waterfall } from "./Waterfall";
 
-const THEMES: [string, string][] = [
-  ["darcula", "Darcula"], ["onedark", "One Dark (Atom)"], ["dracula", "Dracula"], ["monokai", "Monokai"],
-  ["nord", "Nord"], ["gruvbox", "Gruvbox"], ["tokyonight", "Tokyo Night"], ["catppuccin", "Catppuccin Mocha"],
-  ["solarized", "Solarized Dark"], ["solarlight", "Solarized Light"], ["github", "GitHub Light"],
-];
-const FILTERS: [Filter, string][] = [["all", "Todas"], ["cq", "Chamando CQ"], ["me", "Chamaram você"]];
+const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"]];
 /** Good input level range, WSJT-X scale (dB). */
 const LEVEL_LOW = 30, LEVEL_HIGH = 60, LEVEL_MAX = 90;
 
 const stored = (key: string, fallback: string) => localStorage.getItem(`openft-${key}`) ?? fallback;
 
+function loadPrefs(): Prefs {
+  return {
+    lang: stored("lang", systemLang()) as Lang,
+    theme: stored("theme", "darcula"),
+    colors: stored("wf-colors", "classic"),
+    advanced: stored("advanced", "0") === "1",
+    wait73: stored("wait-73", "1") === "1",
+    policy: stored("cq-policy", "strongest") as CqPolicy,
+    holdTx: stored("hold-tx", "0") === "1",
+  };
+}
+
+function storePrefs(p: Prefs) {
+  const set = (k: string, v: string) => localStorage.setItem(`openft-${k}`, v);
+  set("lang", p.lang); set("theme", p.theme); set("wf-colors", p.colors); set("cq-policy", p.policy);
+  set("advanced", p.advanced ? "1" : "0"); set("wait-73", p.wait73 ? "1" : "0"); set("hold-tx", p.holdTx ? "1" : "0");
+}
+
+const initialPrefs = loadPrefs();
+setLang(initialPrefs.lang);
+
 export function App() {
   const [settings, setSettings] = useState<api.Settings | null>(null);
-  const [theme, setTheme] = useState(() => stored("theme", "darcula"));
-  const [colors, setColors] = useState(() => stored("wf-colors", "classic"));
-  const [advanced, setAdvanced] = useState(() => stored("advanced", "0") === "1");
+  const [prefs, setPrefs] = useState(initialPrefs);
+  const { theme, colors, advanced, wait73, policy, holdTx } = prefs;
   const [drawer, setDrawer] = useState(() => stored("drawer-in", "1") === "1");
   const [level, setLevel] = useState<number | null>(null);
   const [clock, setClock] = useState<api.Clock | null>(null);
@@ -36,9 +52,9 @@ export function App() {
   const [filter, setFilter] = useState<Filter>("all");
   const [rxHz, setRxHz] = useState(() => Number(stored("rx", "1500")));
   const [txHz, setTxHz] = useState(() => Number(stored("tx", "1500")));
-  const [holdTx, setHoldTx] = useState(() => stored("hold-tx", "0") === "1");
   const [selected, setSelected] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  /** Settings screen open, on this tab. */
+  const [editing, setEditing] = useState<Tab | null>(null);
   const [qso, setQso] = useState<Qso | null>(null);
   const [onAir, setOnAir] = useState<string | null>(null);
   const [txLog, setTxLog] = useState<{ slotMs: number; message: string; freq: number }[]>([]);
@@ -48,8 +64,6 @@ export function App() {
   const [power, setPower] = useState(() => Number(stored("power", "100")));
   // "Your frequency" shows only what came after its last Clear
   const [mineSince, setMineSince] = useState(0);
-  const [policy, setPolicy] = useState(() => stored("cq-policy", "strongest") as CqPolicy);
-  const [wait73, setWait73] = useState(() => stored("wait-73", "1") === "1");
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
   const [contacts, setContacts] = useState<api.Contact[]>([]);
   const [logOpen, setLogOpen] = useState(false);
@@ -63,12 +77,14 @@ export function App() {
   const txSlots = useRef<number[]>([]);
   const onAirRef = useRef<string | null>(null);
   onAirRef.current = onAir;
+
+  const active = settings?.radios.find((r) => r.id === settings.active) ?? null;
   const tuned = radio?.kind === "state" ? radio : null;
   const onBand = tuned ? bandOf(tuned.freqHz) ?? "" : radioBand;
   const dialHz = tuned ? tuned.freqHz : dialOf(radioBand);
   const chooseBand = (b: string) => {
-    if (!settings?.rig?.model) return setRadioBand(b);
-    api.rigSetFreq(dialOf(b)).catch((err) => setTxError(`O rádio não mudou de banda: ${err}`));
+    if (!active?.rig.model) return setRadioBand(b);
+    api.rigSetFreq(dialOf(b)).catch((err) => setTxError(t("radio.bandFailed", { err: String(err) })));
   };
   // a contact ended: stop, and log it when reports went both ways
   const finish = (q: Qso) => {
@@ -81,7 +97,7 @@ export function App() {
       call: q.dx, grid: q.grid ?? null, band: onBand, freqHz: dialHz + q.freq, mode: "FT8",
       rstSent: q.report, rstRcvd: q.rcvd, startMs: q.startMs ?? now, endMs: now,
       myCall: settings.callsign, myGrid: settings.grid,
-    }).then((c) => setContacts((l) => [...l, c])).catch((err) => setTxError(`Não consegui salvar o contato no log: ${err}`));
+    }).then((c) => setContacts((l) => [...l, c])).catch((err) => setTxError(t("log.saveFailed", { err: String(err) })));
   };
   const finishRef = useRef(finish);
   finishRef.current = finish;
@@ -89,17 +105,30 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("openft-theme", theme);
-  }, [theme]);
+    document.documentElement.lang = prefs.lang;
+  }, [theme, prefs.lang]);
   useEffect(() => {
-    for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["drawer-out", outOpen], ["hold-tx", holdTx], ["wait-73", wait73], ["contacts", contactsOpen]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
-    localStorage.setItem("openft-wf-colors", colors);
+    for (const [k, v] of [["drawer-in", drawer], ["drawer-out", outOpen], ["contacts", contactsOpen]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
     localStorage.setItem("openft-power", String(power));
-    localStorage.setItem("openft-cq-policy", policy);
     localStorage.setItem("openft-rx", String(rxHz));
     localStorage.setItem("openft-tx", String(txHz));
     localStorage.setItem("openft-band", radioBand);
-  }, [advanced, drawer, outOpen, holdTx, rxHz, txHz, colors, power, policy, wait73, radioBand, contactsOpen]);
+  }, [drawer, outOpen, rxHz, txHz, power, radioBand, contactsOpen]);
+
+  /** Listens to, feeds and controls radio `r` (stopping any transmission first). */
+  const connectRadio = useCallback(async (r: api.Radio | null) => {
+    api.txHalt().catch(() => {});
+    setQso(null);
+    setLost(null);
+    setLevel(null);
+    setRadio(null);
+    if (!r) return;
+    await api.startListening(r.input).catch((err) => setLost(String(err)));
+    if (r.output) await api.openOutput(r.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(String(err)));
+    else await api.closeOutput();
+    if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
+    else api.rigConnect(NO_RIG).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const unlisten = [
@@ -134,14 +163,12 @@ export function App() {
       }),
     ];
     api.getLog().then(setContacts).catch(() => {});
-    api.getSettings().then(async (s) => {
+    api.getSettings().then((s) => {
       setSettings(s);
-      if (s.callsign && s.input) await api.startListening(s.input).catch((err) => setLost(String(err)));
-      if (s.output) await api.openOutput(s.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(String(err)));
-      if (s.rig?.model) api.rigConnect(s.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
+      if (s.callsign && usable(s)) connectRadio(s.radios.find((r) => r.id === s.active)!);
     });
     return () => unlisten.forEach((p) => p.then((f) => f()));
-  }, []);
+  }, [connectRadio]);
 
   const subscribe = useCallback((draw: (binHz: number, bins: number[]) => void) => {
     drawLine.current = draw;
@@ -172,9 +199,9 @@ export function App() {
   }, [history, me, policy]);
 
   const txBlocked =
-    !settings?.output ? "Escolha a saída de áudio do rádio nas configurações" :
-    !me.grid ? "Coloque seu grid nas configurações" :
-    clock?.ok === false ? "Acerte o relógio do computador antes de transmitir" : null;
+    !active?.output ? t("block.output") :
+    !me.grid ? t("block.grid") :
+    clock?.ok === false ? t("block.clock") : null;
 
   const startTx = (q: Qso) => {
     if (txBlocked) return setTxError(txBlocked);
@@ -212,39 +239,54 @@ export function App() {
     pick(Math.round(r.freq), false);
   };
 
+  const switchRadio = async (id: string) => {
+    if (!settings) return;
+    if (id === "manage") return setEditing("radios");
+    const s = { ...settings, active: id };
+    await api.saveSettings(s);
+    setSettings(s);
+    connectRadio(s.radios.find((r) => r.id === id) ?? null);
+  };
+
+  const clockText = !clock ? t("clock.checking")
+    : clock.ok === null ? t("clock.unknown")
+    : clock.ok ? t("clock.ok")
+    : t((clock.offsetS ?? 0) > 0 ? "clock.behind" : "clock.ahead", { s: Math.abs(clock.offsetS ?? 0).toFixed(1) });
+  const audioText = lost ? t("audio.lost") : level === null ? t("audio.waiting") : t("audio.ok");
+  const radioText = radio?.kind === "lost" ? t("radio.lostWhy", { why: radio.reason }) : tuned ? t("radio.mode", { mode: tuned.mode }) : t("radio.noCat");
+  const firstRun = !!settings && (!settings.callsign || !usable(settings));
+
   return (
     <>
       <header className="bar">
         <div className="brand">open<span>ft</span></div>
-        <div className="status">
-          <span className={clock?.ok === false ? "bad" : clock?.ok === null ? "warn" : ""}>{clock ? clock.text : "Conferindo relógio…"}</span>
-          <span className={lost ? "bad" : ""}>{lost ? "Sem áudio do rádio" : level === null ? "Aguardando áudio…" : "Recebendo"}</span>
-        </div>
-        <div className="spacer" />
-        <div className="tune">
-          <label>Rx <input type="number" min={200} max={3000} value={rxHz} onChange={(e) => pick(Number(e.target.value), false)} /> Hz</label>
-          <label>Tx <input type="number" min={200} max={3000} value={txHz} onChange={(e) => setTxHz(Number(e.target.value))} /> Hz</label>
-          <label><input type="checkbox" checked={holdTx} onChange={(e) => setHoldTx(e.target.checked)} /> Manter Tx</label>
-        </div>
-        <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radio?.kind === "lost" ? `Rádio sem resposta: ${radio.reason}` : tuned ? `Rádio em ${tuned.mode}` : "Sem CAT: escolha a banda em que o rádio está"}>
+        {settings && settings.radios.length > 0 && (
+          <select className="radiopick" value={settings.active} onChange={(e) => switchRadio(e.target.value)} aria-label={t("radio.pick")} title={t("radio.pick")}>
+            {settings.radios.map((r, i) => <option key={r.id} value={r.id}>{radioName(r, i)}</option>)}
+            <option value="manage">{t("radio.manage")}</option>
+          </select>
+        )}
+        <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
           {tuned && <span className="mono freq">{formatHz(tuned.freqHz)}</span>}
-          {radio?.kind === "lost" && <span className="freq">Rádio sem resposta</span>}
-          <select value={onBand} onChange={(e) => chooseBand(e.target.value)} aria-label="Banda do rádio">
-            {!onBand && <option value="">fora da banda</option>}
+          {radio?.kind === "lost" && <span className="freq">{t("radio.lost")}</span>}
+          <select value={onBand} onChange={(e) => chooseBand(e.target.value)} aria-label={t("radio.band")}>
+            {!onBand && <option value="">{t("radio.offBand")}</option>}
             {BANDS.map(([b]) => <option key={b} value={b}>{b}</option>)}
           </select>
         </div>
-        <div className="seg" role="group" aria-label="Modo da interface">
-          <button aria-pressed={!advanced} onClick={() => setAdvanced(false)}>Simples</button>
-          <button aria-pressed={advanced} onClick={() => setAdvanced(true)}>Avançado</button>
+        <div className="spacer" />
+        {advanced && (
+          <div className="tune">
+            <label>{t("tune.rx")} <input type="number" min={200} max={3000} value={rxHz} onChange={(e) => pick(Number(e.target.value), false)} /> Hz</label>
+            <label>{t("tune.tx")} <input type="number" min={200} max={3000} value={txHz} onChange={(e) => setTxHz(Number(e.target.value))} /> Hz</label>
+          </div>
+        )}
+        <div className="status">
+          <Dot state={!clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok"} text={clockText} />
+          <Dot state={lost ? "bad" : level === null ? "wait" : "ok"} text={audioText} />
+          {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
         </div>
-        <select value={colors} onChange={(e) => setColors(e.target.value)} aria-label="Cores do waterfall" title="Cores do waterfall">
-          {PALETTES.map((p) => <option key={p.id} value={p.id}>Waterfall: {p.name}</option>)}
-        </select>
-        <select value={theme} onChange={(e) => setTheme(e.target.value)} aria-label="Tema">
-          {THEMES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-        <Menu label={myCall || "Menu"} items={[["Log de contatos", () => setLogOpen(true)], ["Configurações", () => setEditing(true)]]} />
+        <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
       </header>
 
       <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />
@@ -253,20 +295,20 @@ export function App() {
         <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} />
         <section className="pane">
           <header>
-            <h2>Banda inteira</h2>
+            <h2>{t("pane.band")}</h2>
             <div className="chips">
-              {FILTERS.map(([f, name]) => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{name}</button>)}
+              {FILTERS.map(([f, name]) => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{t(name)}</button>)}
             </div>
-            <button className="ghost" onClick={() => setHistory([])}>Limpar</button>
+            <button className="ghost" onClick={() => setHistory([])}>{t("pane.clear")}</button>
           </header>
-          <DecodeList slots={band} selected={selected} onPick={choose} onReply={reply} empty={history.length ? "Nada com esse filtro ainda." : "Os contatos aparecem aqui a cada 15 segundos."} />
+          <DecodeList slots={band} selected={selected} onPick={choose} onReply={reply} empty={history.length ? t("empty.filter") : t("empty.band")} />
         </section>
         <section className="pane">
           <header>
-            <h2>Sua frequência</h2><span className="raw mono">{rxHz} Hz</span>
-            <button className="ghost" onClick={() => setMineSince(Date.now())}>Limpar</button>
+            <h2>{t("pane.mine")}</h2><span className="raw mono">{rxHz} Hz</span>
+            <button className="ghost" onClick={() => setMineSince(Date.now())}>{t("pane.clear")}</button>
           </header>
-          <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty="Clique no waterfall ou numa estação para escolher onde escutar." />
+          <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
           <Contacts list={contacts.filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} power={power} onPower={(v) => {
@@ -276,27 +318,38 @@ export function App() {
       </main>
 
       <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir} lastDone={lastDone}
-        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx}
-        policy={policy} onPolicy={setPolicy} wait73={wait73} onWait73={setWait73} />
+        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} />
 
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
-      {settings && (editing || !settings.callsign || !settings.input) && (
-        <Setup initial={settings} onCancel={settings.callsign && settings.input ? () => {
-          setEditing(false);
-          // "Testar" may have connected with other values: go back to the saved ones
-          api.rigConnect(settings.rig ?? NO_RIG).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
-        } : undefined} onDone={async (s) => {
-          setEditing(false);
-          await api.saveSettings(s);
-          setSettings(s);
-          setLost(null);
-          await api.startListening(s.input).catch((err) => setLost(String(err)));
-          if (s.output) await api.openOutput(s.output, power / 100).catch((err) => setTxError(String(err)));
-          api.rigConnect(s.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
-        }} />
+      {settings && (editing || firstRun) && (
+        <SettingsScreen initial={settings} prefs={prefs} tab={editing ?? "station"} firstRun={firstRun}
+          onCancel={() => {
+            setEditing(null);
+            // "Test" may have connected another radio: go back to the one in use
+            if (active?.rig.model) api.rigConnect(active.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
+            else api.rigConnect(NO_RIG).catch(() => {});
+          }}
+          onSave={async (s, p) => {
+            await api.saveSettings(s);
+            setLang(p.lang);
+            storePrefs(p);
+            setPrefs(p);
+            setSettings(s);
+            setEditing(null);
+            await connectRadio(s.radios.find((r) => r.id === s.active) ?? null);
+          }} />
       )}
     </>
+  );
+}
+
+/** A status light; its text shows on hover, and beside it when something is wrong. */
+function Dot({ state, text }: { state: "ok" | "wait" | "warn" | "bad"; text: string }) {
+  return (
+    <span className={`dot ${state}`} title={text} role="status" aria-label={text}>
+      <i />{state === "bad" || state === "warn" ? text : null}
+    </span>
   );
 }
 
@@ -337,18 +390,18 @@ function Contacts({ list, open, onToggle, onLog }: { list: api.Contact[]; open: 
   return (
     <div className="contacts">
       <header>
-        <button className="fold" aria-expanded={open} onClick={onToggle}>Contatos de hoje <span className="count">{list.length}</span></button>
-        <button className="ghost" onClick={onLog}>Ver log</button>
+        <button className="fold" aria-expanded={open} onClick={onToggle}>{t("today.title")} <span className="count">{list.length}</span></button>
+        <button className="ghost" onClick={onLog}>{t("today.seeLog")}</button>
       </header>
       {open && (
         <div className="list">
-          {list.length === 0 && <div className="none">Os contatos feitos aparecem aqui.</div>}
+          {list.length === 0 && <div className="none">{t("today.none")}</div>}
           {list.slice(-5).reverse().map((c) => (
             <div key={c.startMs + c.call} className="contact">
               <span className="mono time">{hhmm(c.endMs)}</span>
               {c.flag ? <span className={`flag fi fi-${c.flag}`} title={c.country ?? ""} /> : <span />}
               <span className="call">{c.call}<span className="where">{[c.country && countryName(c.country, c.flag), c.grid].filter(Boolean).join(" · ")}</span></span>
-              <span className="mono rst" title="Sinal enviado / recebido">{c.rstSent} / {c.rstRcvd}</span>
+              <span className="mono rst" title={t("rst.title")}>{c.rstSent} / {c.rstRcvd}</span>
               <span className="mono band">{c.band}</span>
             </div>
           ))}
@@ -370,12 +423,12 @@ function Bars({ snr }: { snr: number }) {
 
 function InputDrawer({ open, onToggle, level }: { open: boolean; onToggle: () => void; level: number | null }) {
   const pct = (db: number) => `${(Math.min(db, LEVEL_MAX) / LEVEL_MAX) * 100}%`;
-  const hint = level === null ? "sem sinal" : level < LEVEL_LOW ? "baixo" : level > LEVEL_HIGH ? "alto demais" : "bom";
+  const hint = level === null ? "none" : level < LEVEL_LOW ? "low" : level > LEVEL_HIGH ? "high" : "good";
   return (
     <aside className={`drawer left${open ? "" : " closed"}`}>
       <div className="drawer-body">
         <div className="lv">
-          <h3>Entrada</h3>
+          <h3>{t("rx.title")}</h3>
           <div className="gauge">
             <div className="meterv">
               <div className="zone" style={{ bottom: pct(LEVEL_LOW), height: `calc(${pct(LEVEL_HIGH)} - ${pct(LEVEL_LOW)})` }} />
@@ -383,73 +436,14 @@ function InputDrawer({ open, onToggle, level }: { open: boolean; onToggle: () =>
             </div>
           </div>
           <span className="val">{level === null ? "--" : Math.round(level)} dB</span>
-          <span className={`hint ${hint === "bom" ? "ok" : "bad"}`}>{hint}</span>
+          <span className={`hint ${hint === "good" ? "ok" : "bad"}`}>{t(`rx.${hint}`)}</span>
         </div>
       </div>
       <button className="ftab" onClick={onToggle} aria-expanded={open}>
         <span className="chev">{open ? "‹" : "›"}</span>
-        <span className="lbl">Entrada</span>
+        <span className="lbl">{t("rx.title")}</span>
       </button>
     </aside>
-  );
-}
-
-function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (s: api.Settings) => Promise<void>; onCancel?: () => void }) {
-  const [callsign, setCallsign] = useState(initial.callsign);
-  const [input, setInput] = useState(initial.input);
-  const [grid, setGrid] = useState(initial.grid);
-  const [output, setOutput] = useState(initial.output);
-  const [rig, setRig] = useState(initial.rig ?? NO_RIG);
-  const [outputs, setOutputs] = useState<api.Input[] | null>(null);
-  const [inputs, setInputs] = useState<api.Input[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    api.listInputs().then((l) => {
-      setInputs(l);
-      if (!l.some((i) => i.id === input)) setInput(l[0]?.id ?? "");
-    }).catch((e) => setError(String(e)));
-    api.listOutputs().then((l) => {
-      setOutputs(l);
-      // same sound card as the input is the usual cable to the radio
-      if (!l.some((o) => o.id === output)) setOutput((l.find((o) => o.id === input.replace("alsa_input", "alsa_output")) ?? l[0])?.id ?? "");
-    }).catch((e) => setError(String(e)));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await onDone({ callsign: callsign.trim().toUpperCase(), grid: grid.trim().toUpperCase(), input, output, rig });
-    } catch (err) {
-      setError(String(err));
-    }
-  };
-  return (
-    <div className="setup" onKeyDown={(e) => e.key === "Escape" && onCancel?.()}>
-      <form onSubmit={submit}>
-        <h2>{onCancel ? "Configurações" : "Vamos começar"}</h2>
-        <p>Seu indicativo serve para destacar quem chamou você.</p>
-        <label>Seu indicativo<input className="mono" value={callsign} onChange={(e) => setCallsign(e.target.value)} placeholder="PY2ABC" required autoFocus /></label>
-        <label>Seu grid (localizador)<input className="mono" value={grid} onChange={(e) => setGrid(e.target.value)} placeholder="GG66" pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?" title="4 ou 6 caracteres, ex.: GG66 ou GG66AB" /></label>
-        <label>De onde vem o áudio do rádio
-          <select value={input} onChange={(e) => setInput(e.target.value)} required>
-            {inputs === null && <option>Procurando…</option>}
-            {inputs?.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-          </select>
-        </label>
-        <label>Para onde vai o áudio que o rádio transmite
-          <select value={output} onChange={(e) => setOutput(e.target.value)}>
-            {outputs === null && <option>Procurando…</option>}
-            {outputs?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-        </label>
-        <RigFields value={rig} onChange={setRig} />
-        {error && <span className="err">{error}</span>}
-        <div className="acts">
-          {onCancel && <button type="button" className="btn plain" onClick={onCancel}>Cancelar</button>}
-          <button className="btn go" disabled={!callsign.trim() || !input}>{onCancel ? "Salvar" : "Começar a ouvir"}</button>
-        </div>
-      </form>
-    </div>
   );
 }
 
@@ -473,7 +467,7 @@ export function TipLayer() {
   const below = tip.y + 80 < window.innerHeight;
   return (
     <span className={`tip tag k-${tip.info.kind}`} role="tooltip" style={below ? { left: x, top: tip.y } : { left: x, bottom: window.innerHeight - tip.y + 30 }}>
-      {tip.info.text}
+      {describe(tip.info)}
     </span>
   );
 }

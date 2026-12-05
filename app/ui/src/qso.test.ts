@@ -8,7 +8,7 @@ describe("qso", () => {
   it("CQ message uses 4-character grid", () => {
     const q = callCq(1500, true);
     expect(message(q, ME)).toBe("CQ PY4KS GH80");
-    expect(stepLabel(q)).toBe("CQ");
+    expect(stepLabel(q)).toBe("cq");
   });
 
   it("replying to a CQ sends my grid in the opposite period", () => {

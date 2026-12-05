@@ -3,16 +3,17 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { BANDS } from "./bands";
 import { countryName } from "./country";
+import { getLang, t, type Key } from "./i18n";
 import { search, sortBy, type SortKey } from "./logbook";
 
-const COLUMNS: [SortKey | null, string][] = [
-  ["startMs", "Data e hora (UTC)"], ["call", "Indicativo"], ["country", "País"], ["grid", "Grid"],
-  ["band", "Banda"], ["mode", "Modo"], [null, "Env"], [null, "Rec"], [null, ""],
+const COLUMNS: [SortKey | null, Key | null][] = [
+  ["startMs", "lv.col.when"], ["call", "lv.col.call"], ["country", "lv.col.country"], ["grid", "lv.col.grid"],
+  ["band", "lv.col.band"], ["mode", "lv.col.mode"], [null, "lv.col.sent"], [null, "lv.col.rcvd"], [null, null],
 ];
 
 const date = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const time = (ms: number) => new Date(ms).toISOString().slice(11, 16);
-const show = (ms: number) => `${date(ms).split("-").reverse().join("/")} ${time(ms)}`;
+const show = (ms: number) => `${getLang() === "en" ? date(ms) : date(ms).split("-").reverse().join("/")} ${time(ms)}`;
 
 /** The whole contact log: search, sort, edit, delete, import and export. */
 export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact[]; onChange: (list: api.Contact[]) => void; onClose: () => void }) {
@@ -44,7 +45,7 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
   const remove = (c: api.Contact) => {
     setDeleting(null);
     setUndo(contacts);
-    store(contacts.filter((x) => x !== c), `Contato com ${c.call} apagado.`);
+    store(contacts.filter((x) => x !== c), t("lv.deleted", { call: c.call }));
   };
   const saveEdit = (old: api.Contact, edited: api.Contact) => {
     setEditing(null);
@@ -59,19 +60,20 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
       const r = await api.importLog(path);
       onChange(await api.getLog());
       setUndo(null);
-      setNote(`${r.added} ${r.added === 1 ? "contato importado" : "contatos importados"}${r.skipped ? `, ${r.skipped} já estavam no log` : ""}.`);
+      setNote(`${r.added === 1 ? t("lv.imported1") : t("lv.importedN", { n: r.added })}${r.skipped ? t("lv.skipped", { n: r.skipped }) : ""}.`);
     } catch (e) { setError(String(e)); }
   };
   const exportAdif = async () => {
     const path = await save({ defaultPath: "openft.adi", filters: [{ name: "ADIF", extensions: ["adi"] }] });
     if (!path) return;
-    api.exportLog(path).then((n) => setNote(`${n} contatos exportados.`)).catch((e) => setError(String(e)));
+    api.exportLog(path).then((n) => setNote(t("lv.exported", { n }))).catch((e) => setError(String(e)));
   };
-  const head = (key: SortKey | null, name: string) => {
-    if (!key) return <th key={name}>{name}</th>;
+  const head = (key: SortKey | null, label: Key | null, i: number) => {
+    const name = label ? t(label) : "";
+    if (!key) return <th key={i}>{name}</th>;
     const on = sort[0] === key;
     return (
-      <th key={name} aria-sort={on ? (sort[1] === "asc" ? "ascending" : "descending") : "none"}>
+      <th key={i} aria-sort={on ? (sort[1] === "asc" ? "ascending" : "descending") : "none"}>
         <button onClick={() => setSort([key, on && sort[1] === "desc" ? "asc" : on ? "desc" : key === "startMs" ? "desc" : "asc"])}>
           {name}{on ? (sort[1] === "asc" ? " ▴" : " ▾") : ""}
         </button>
@@ -80,29 +82,29 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
   };
 
   return (
-    <div className="logview" role="dialog" aria-label="Log de contatos">
+    <div className="logview" role="dialog" aria-label={t("lv.title")}>
       <header>
-        <h2>Log de contatos <span className="count">{contacts.length}</span></h2>
-        <input type="search" placeholder="Buscar indicativo, país, banda…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <h2>{t("lv.title")} <span className="count">{contacts.length}</span></h2>
+        <input type="search" placeholder={t("lv.search")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
         <div className="spacer" />
-        <button className="ghost" onClick={importAdif}>Importar ADIF</button>
-        <button className="ghost" onClick={exportAdif} disabled={contacts.length === 0}>Exportar ADIF</button>
-        <button className="close" onClick={onClose} aria-label="Fechar">✕</button>
+        <button className="ghost" onClick={importAdif}>{t("lv.import")}</button>
+        <button className="ghost" onClick={exportAdif} disabled={contacts.length === 0}>{t("lv.export")}</button>
+        <button className="close" onClick={onClose} aria-label={t("lv.close")}>✕</button>
       </header>
       {(note || error) && (
         <div className={`note${error ? " bad" : ""}`}>
           {error ?? note}
-          {!error && undo && <button className="ghost" onClick={() => { store(undo, "Contato de volta no log."); setUndo(null); }}>Desfazer</button>}
+          {!error && undo && <button className="ghost" onClick={() => { store(undo, t("lv.restored")); setUndo(null); }}>{t("lv.undo")}</button>}
         </div>
       )}
       <div className="table">
         {contacts.length === 0 ? (
-          <div className="empty">Nenhum contato ainda. Os contatos feitos aqui entram sozinhos, e você pode trazer os antigos com Importar ADIF.</div>
+          <div className="empty">{t("lv.empty")}</div>
         ) : rows.length === 0 ? (
-          <div className="empty">Nada encontrado para “{q}”.</div>
+          <div className="empty">{t("lv.notFound", { q })}</div>
         ) : (
           <table>
-            <thead><tr>{COLUMNS.map(([k, n]) => head(k, n))}</tr></thead>
+            <thead><tr>{COLUMNS.map(([k, n], i) => head(k, n, i))}</tr></thead>
             <tbody>
               {rows.map((c) => c === editing ? (
                 <EditRow key="edit" contact={c} onSave={(e) => saveEdit(c, e)} onCancel={() => setEditing(null)} />
@@ -118,9 +120,9 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
                   <td className="mono">{c.rstRcvd}</td>
                   <td className="acts">
                     {c === deleting ? (
-                      <>Apagar? <button className="danger" onClick={() => remove(c)}>Sim</button><button onClick={() => setDeleting(null)}>Não</button></>
+                      <>{t("lv.deleteAsk")} <button className="danger" onClick={() => remove(c)}>{t("lv.yes")}</button><button onClick={() => setDeleting(null)}>{t("lv.no")}</button></>
                     ) : (
-                      <><button onClick={() => { setDeleting(null); setEditing(c); }}>Editar</button><button onClick={() => { setEditing(null); setDeleting(c); }}>Apagar</button></>
+                      <><button onClick={() => { setDeleting(null); setEditing(c); }}>{t("lv.edit")}</button><button onClick={() => { setEditing(null); setDeleting(c); }}>{t("lv.delete")}</button></>
                     )}
                   </td>
                 </tr>
@@ -150,13 +152,13 @@ function EditRow({ contact, onSave, onCancel }: { contact: api.Contact; onSave: 
     <tr className="editing" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
       <td><form id={form} onSubmit={submit} /><input form={form} type="date" value={day} onChange={(e) => setDay(e.target.value)} required /><input form={form} type="time" value={hm} onChange={(e) => setHm(e.target.value)} required /></td>
       <td><input form={form} className="mono" value={c.call} onChange={set("call")} required autoFocus size={9} /></td>
-      <td className="muted">pelo indicativo</td>
+      <td className="muted">{t("lv.byCall")}</td>
       <td><input form={form} className="mono" value={c.grid ?? ""} onChange={set("grid")} size={6} pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?" /></td>
       <td><select form={form} value={c.band} onChange={set("band")}>{BANDS.map(([b]) => <option key={b}>{b}</option>)}{!BANDS.some(([b]) => b === c.band) && <option>{c.band}</option>}</select></td>
       <td><input form={form} className="mono" value={c.mode} onChange={set("mode")} size={4} required /></td>
       <td><input form={form} className="mono" value={c.rstSent} onChange={set("rstSent")} size={4} /></td>
       <td><input form={form} className="mono" value={c.rstRcvd} onChange={set("rstRcvd")} size={4} /></td>
-      <td className="acts"><button form={form} type="submit" className="primary">Salvar</button><button type="button" onClick={onCancel}>Cancelar</button></td>
+      <td className="acts"><button form={form} type="submit" className="primary">{t("lv.save")}</button><button type="button" onClick={onCancel}>{t("lv.cancel")}</button></td>
     </tr>
   );
 }

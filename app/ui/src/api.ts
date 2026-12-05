@@ -5,10 +5,19 @@ import type { Slot } from "./history";
 export interface Settings {
   callsign: string;
   grid: string;
+  radios: Radio[];
+  /** Id of the radio in use. */
+  active: string;
+}
+/** One radio: how openft hears it, feeds it and controls it. */
+export interface Radio {
+  id: string;
+  /** Nickname; empty until the user names it. */
+  name: string;
+  /** Audio from the radio (RX). */
   input: string;
-  /** Output that feeds the radio. */
+  /** Audio to the radio (TX); empty = listen only. */
   output: string;
-  /** Radio control (CAT); model 0 = none. */
   rig: RigSettings;
 }
 export interface RigSettings {
@@ -25,7 +34,8 @@ export interface Input {
 export interface Clock {
   /** null when the clock could not be checked */
   ok: boolean | null;
-  text: string;
+  /** Seconds the computer clock is off (positive = behind). */
+  offsetS: number | null;
 }
 export type RxEvent =
   | { kind: "level"; db: number }
@@ -50,6 +60,8 @@ export const openOutput = (output: string, gain: number) => invoke<void>("open_o
 export const txStart = (message: string, freq: number, even: boolean) => invoke<void>("tx_start", { message, freq, even });
 /** Auto-sequence: changes the message, never starts a transmission. */
 export const txUpdate = (message: string) => invoke<void>("tx_update", { message });
+/** Closes the output to the radio; stops any transmission. */
+export const closeOutput = () => invoke<void>("close_output");
 export const txHalt = () => invoke<void>("tx_halt");
 export const txGain = (gain: number) => invoke<void>("tx_gain", { gain });
 export const onTx = (f: (e: TxEvent) => void) => listen<TxEvent>("tx", (e) => f(e.payload));
