@@ -11,8 +11,13 @@ repository = "https://github.com/avasconcelos/openft"
 [workspace.dependencies]
 openft-core = { path = "crates/openft-core" }
 openft-decoder-ft8lib = { path = "crates/openft-decoder-ft8lib" }
+openft-audio = { path = "crates/openft-audio" }
+openft-clock = { path = "crates/openft-clock" }
+ctrlc = "3"
 hound = "3.5"
 thiserror = "2"
 clap = { version = "4", features = ["derive"] }
 cc = "1"
 tempfile = "3"
+realfft = "3.5"
+cpal = { version = "0.18", features = ["pulseaudio"] }

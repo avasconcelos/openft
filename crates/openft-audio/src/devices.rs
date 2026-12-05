@@ -1,0 +1,154 @@
+use cpal::traits::{DeviceTrait, HostTrait};
+
+use crate::AudioError;
+
+/// An audio input the user can pick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputDevice {
+    /// Stable identifier used to open the device, e.g. `pulseaudio:alsa_input.usb-…`.
+    pub id: String,
+    /// Human-readable name, e.g. `USB Composite Device Mono`.
+    pub name: String,
+    /// Physical USB port path, when known (filled by the setup wizard later).
+    pub usb_path: Option<String>,
+    /// Monitors, mixers, plugin and duplicate devices: hidden by default.
+    pub is_virtual: bool,
+}
+
+/// True for inputs no radio is ever plugged into: sound-server monitors, ALSA
+/// plugins and duplicate views of the same card. `name` is the device id
+/// with or without its `host:` prefix.
+pub fn is_virtual(name: &str) -> bool {
+    const HOSTS: [&str; 5] = ["pulseaudio:", "alsa:", "jack:", "pipewire:", "oss:"];
+    const PLUGINS: [&str; 22] = [
+        "dmix",
+        "dsnoop",
+        "surround",
+        "iec958",
+        "null",
+        "default",
+        "sysdefault",
+        "front",
+        "rear",
+        "center_lfe",
+        "side",
+        "plughw",
+        "pipewire",
+        "pulse",
+        "jack",
+        "lavrate",
+        "samplerate",
+        "speexrate",
+        "upmix",
+        "vdownmix",
+        "usbstream",
+        "hdmi",
+    ];
+    let bare = HOSTS
+        .iter()
+        .find_map(|h| name.strip_prefix(h))
+        .unwrap_or(name);
+    bare.ends_with(".monitor") || PLUGINS.iter().any(|p| bare.starts_with(p))
+}
+
+/// The audio host to use: PulseAudio (also served by PipeWire) when running,
+/// otherwise the platform default (ALSA, WASAPI, CoreAudio).
+pub(crate) fn host() -> cpal::Host {
+    #[cfg(target_os = "linux")]
+    if let Some(id) = cpal::available_hosts()
+        .into_iter()
+        .find(|h| h.name().eq_ignore_ascii_case("pulseaudio"))
+    {
+        if let Ok(host) = cpal::host_from_id(id) {
+            return host;
+        }
+    }
+    cpal::default_host()
+}
+
+/// Lists audio inputs, real ones first. Virtual inputs only when `include_virtual`.
+pub fn list_inputs(include_virtual: bool) -> Result<Vec<InputDevice>, AudioError> {
+    let devices = host()
+        .input_devices()
+        .map_err(|e| AudioError::Backend(e.to_string()))?;
+    let mut list: Vec<InputDevice> = devices
+        .filter_map(|d| {
+            let id = d.id().ok()?.to_string();
+            let name = d
+                .description()
+                .map(|x| x.to_string())
+                .unwrap_or_else(|_| id.clone());
+            let is_virtual = is_virtual(&id);
+            Some(InputDevice {
+                id,
+                name,
+                usb_path: None,
+                is_virtual,
+            })
+        })
+        .filter(|d| include_virtual || !d.is_virtual)
+        .collect();
+    list.sort_by_key(|d| d.is_virtual);
+    Ok(list)
+}
+
+/// Finds an input by exact id, or by a case-insensitive substring of its id or name.
+pub(crate) fn find_device(query: &str) -> Result<cpal::Device, AudioError> {
+    let q = query.to_lowercase();
+    let mut fallback = None;
+    for d in host()
+        .input_devices()
+        .map_err(|e| AudioError::Backend(e.to_string()))?
+    {
+        let id = d.id().map(|i| i.to_string()).unwrap_or_default();
+        if id == query {
+            return Ok(d);
+        }
+        let name = d.description().map(|x| x.to_string()).unwrap_or_default();
+        if fallback.is_none()
+            && !is_virtual(&id)
+            && (id.to_lowercase().contains(&q) || name.to_lowercase().contains(&q))
+        {
+            fallback = Some(d);
+        }
+    }
+    fallback.ok_or_else(|| AudioError::NotFound(query.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_hides_virtual() {
+        for v in [
+            "dmix:CARD=PCH",
+            "surround51:CARD=PCH,DEV=0",
+            "alsa:iec958:CARD=PCH,DEV=0",
+            "pulseaudio:alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+            "alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+            "default",
+            "alsa:sysdefault:CARD=PCH",
+            "alsa:null",
+            "alsa:plughw:CARD=PCH,DEV=0",
+            "alsa:pipewire",
+        ] {
+            assert!(is_virtual(v), "{v} should be virtual");
+        }
+        for r in [
+            "alsa_input.pci-0000_00_1f.3.analog-stereo",
+            "pulseaudio:alsa_input.usb-Jieli_Technology_USB_Composite_Device_4250315A3438320E-00.mono-fallback",
+            "alsa:hw:CARD=PCH,DEV=0",
+        ] {
+            assert!(!is_virtual(r), "{r} should be real");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a sound card"]
+    fn list_real_inputs_not_empty() {
+        let list = list_inputs(false).unwrap();
+        assert!(!list.is_empty());
+        assert!(list.iter().all(|d| !d.is_virtual));
+    }
+}

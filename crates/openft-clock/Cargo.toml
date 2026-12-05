@@ -1,0 +1,7 @@
+[package]
+name = "openft-clock"
+description = "Checks the system clock against an NTP server (FT8 needs it within ±1 s)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
