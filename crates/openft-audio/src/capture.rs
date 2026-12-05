@@ -42,14 +42,24 @@ struct CpalBackend {
     query: String,
 }
 
+/// Audio blocks requested from the sound card per second.
+const BLOCKS_PER_SECOND: u32 = 20;
+
 impl Backend for CpalBackend {
     fn open(&mut self, mut sink: Sink, mut on_error: OnError) -> Result<Box<dyn Any>, String> {
         let device = devices::find_device(&self.query).map_err(|e| e.to_string())?;
         let cfg = device.default_input_config().map_err(|e| e.to_string())?;
         let (rate, channels) = (cfg.sample_rate(), cfg.channels());
+        let mut config = cfg.config();
+        // Small blocks keep latency low: PulseAudio's default buffer holds
+        // about 2 s, which would show each slot's decodes 2 s late.
+        if let cpal::SupportedBufferSize::Range { min, max } = *cfg.buffer_size() {
+            config.buffer_size =
+                cpal::BufferSize::Fixed((rate / BLOCKS_PER_SECOND).clamp(min, max));
+        }
         let stream = device
             .build_input_stream::<f32, _, _>(
-                cfg.config(),
+                config,
                 move |data: &[f32], info: &cpal::InputCallbackInfo| {
                     let frames = data.len() / usize::from(channels.max(1));
                     let ts = info.timestamp();
