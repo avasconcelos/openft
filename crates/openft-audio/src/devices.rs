@@ -66,11 +66,28 @@ pub(crate) fn host() -> cpal::Host {
     cpal::default_host()
 }
 
+fn all_devices(output: bool) -> Result<Vec<cpal::Device>, AudioError> {
+    let h = host();
+    let list = if output {
+        h.output_devices().map(|d| d.collect())
+    } else {
+        h.input_devices().map(|d| d.collect())
+    };
+    list.map_err(|e| AudioError::Backend(e.to_string()))
+}
+
 /// Lists audio inputs, real ones first. Virtual inputs only when `include_virtual`.
 pub fn list_inputs(include_virtual: bool) -> Result<Vec<InputDevice>, AudioError> {
-    let devices = host()
-        .input_devices()
-        .map_err(|e| AudioError::Backend(e.to_string()))?;
+    list(false, include_virtual)
+}
+
+/// Lists audio outputs (where transmit audio goes), real ones first.
+pub fn list_outputs(include_virtual: bool) -> Result<Vec<InputDevice>, AudioError> {
+    list(true, include_virtual)
+}
+
+fn list(output: bool, include_virtual: bool) -> Result<Vec<InputDevice>, AudioError> {
+    let devices = all_devices(output)?.into_iter();
     let mut list: Vec<InputDevice> = devices
         .filter_map(|d| {
             let id = d.id().ok()?.to_string();
@@ -94,12 +111,18 @@ pub fn list_inputs(include_virtual: bool) -> Result<Vec<InputDevice>, AudioError
 
 /// Finds an input by exact id, or by a case-insensitive substring of its id or name.
 pub(crate) fn find_device(query: &str) -> Result<cpal::Device, AudioError> {
+    find(query, false)
+}
+
+/// Same as [`find_device`], for outputs.
+pub(crate) fn find_output(query: &str) -> Result<cpal::Device, AudioError> {
+    find(query, true)
+}
+
+fn find(query: &str, output: bool) -> Result<cpal::Device, AudioError> {
     let q = query.to_lowercase();
     let mut fallback = None;
-    for d in host()
-        .input_devices()
-        .map_err(|e| AudioError::Backend(e.to_string()))?
-    {
+    for d in all_devices(output)? {
         let id = d.id().map(|i| i.to_string()).unwrap_or_default();
         if id == query {
             return Ok(d);

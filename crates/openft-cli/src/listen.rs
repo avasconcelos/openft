@@ -1,6 +1,7 @@
 //! Live listening: capture audio, cut it into slots and decode each one.
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -71,7 +72,7 @@ pub fn level_line(db: f32) -> String {
     format!("Entrada {:>2.0} dB  {verdict}", db)
 }
 
-pub fn listen(input: &str, mode: Mode) -> ExitCode {
+pub fn listen(input: &str, mode: Mode, save: Option<PathBuf>) -> ExitCode {
     println!(
         "{}",
         clock_line(&openft_clock::check(
@@ -100,6 +101,11 @@ pub fn listen(input: &str, mode: Mode) -> ExitCode {
     let decoder_thread = std::thread::spawn(move || {
         let mut decoder = Ft8LibDecoder::new();
         for (slot, samples) in slot_rx {
+            if let Some(dir) = &save {
+                if let Err(e) = save_slot(dir, &slot, &samples) {
+                    eprintln!("{e}");
+                }
+            }
             let result = decoder.decode(slot.mode, &samples, SLOT_SAMPLE_RATE);
             let mut lines: Vec<String> = match result {
                 Ok(mut decodes) => {
@@ -191,5 +197,49 @@ mod tests {
         assert_eq!(level_line(25.0), "Entrada 25 dB  baixo");
         assert_eq!(level_line(42.0), "Entrada 42 dB  bom");
         assert_eq!(level_line(65.0), "Entrada 65 dB  alto demais");
+    }
+}
+
+/// Writes a slot as `YYMMDD_HHMMSS.wav`, 12 kHz mono 16-bit, like record-slots.sh.
+fn save_slot(dir: &Path, slot: &SlotId, samples: &[f32]) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{}_{}.wav", yymmdd(slot.start_ms), slot.label()));
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: SLOT_SAMPLE_RATE,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    hound::WavWriter::create(&path, spec)
+        .and_then(|mut w| {
+            for s in samples {
+                w.write_sample((s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)?;
+            }
+            w.finalize()
+        })
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// UTC date of a Unix time in ms as YYMMDD (civil-from-days, H. Hinnant).
+fn yymmdd(ms: i64) -> String {
+    let z = ms.div_euclid(86_400_000) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{:02}{m:02}{d:02}", y % 100)
+}
+
+#[cfg(test)]
+mod date_tests {
+    #[test]
+    fn yymmdd_matches_calendar() {
+        assert_eq!(super::yymmdd(0), "700101");
+        assert_eq!(super::yymmdd(1_796_497_200_000), "261205"); // 2026-12-05 19:00 UTC
+        assert_eq!(super::yymmdd(951_782_400_000), "000229");
     }
 }
