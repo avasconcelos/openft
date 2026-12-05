@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Row } from "./history";
-import { F0, F1, freqAt, palette, xOf } from "./waterfall";
+import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall";
 
 /** dB above the line's noise floor that maps to the strongest colour. */
 const RANGE_DB = 25;
@@ -10,6 +10,8 @@ interface Props {
   /** Latest spectrum line is pushed here by the parent. */
   subscribe: (draw: (binHz: number, bins: number[]) => void) => () => void;
   theme: string;
+  /** Waterfall palette id (see PALETTES). */
+  colors: string;
   rxHz: number;
   txHz: number;
   markers: Row[];
@@ -17,7 +19,7 @@ interface Props {
   onMarker: (call: string) => void;
 }
 
-export function Waterfall({ subscribe, theme, rxHz, txHz, markers, onPick, onMarker }: Props) {
+export function Waterfall({ subscribe, theme, colors, rxHz, txHz, markers, onPick, onMarker }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(1000);
   const [left, setLeft] = useState(SLOT_S);
@@ -26,10 +28,13 @@ export function Waterfall({ subscribe, theme, rxHz, txHz, markers, onPick, onMar
     const cv = canvas.current!;
     const ctx = cv.getContext("2d")!;
     const css = getComputedStyle(document.documentElement);
-    const pal = palette(["--wf0", "--wf1", "--wf2"].map((v) => css.getPropertyValue(v).trim()) as [string, string, string]);
+    const chosen = PALETTES.find((p) => p.id === colors)?.stops ?? [];
+    const pal = palette(chosen.length ? chosen : ["--wf0", "--wf1", "--wf2"].map((v) => css.getPropertyValue(v).trim()));
     const resize = () => {
-      cv.width = cv.clientWidth;
-      cv.height = cv.clientHeight;
+      // draw at the screen's real resolution, not stretched CSS pixels
+      const dpr = window.devicePixelRatio || 1;
+      cv.width = Math.round(cv.clientWidth * dpr);
+      cv.height = Math.round(cv.clientHeight * dpr);
       setWidth(cv.clientWidth);
       ctx.fillStyle = `rgb(${pal[0].join(",")})`;
       ctx.fillRect(0, 0, cv.width, cv.height);
@@ -53,7 +58,7 @@ export function Waterfall({ subscribe, theme, rxHz, txHz, markers, onPick, onMar
       ro.disconnect();
       unsubscribe();
     };
-  }, [subscribe, theme]);
+  }, [subscribe, theme, colors]);
 
   useEffect(() => {
     const id = setInterval(() => setLeft(SLOT_S - ((Date.now() / 1000) % SLOT_S)), 250);
