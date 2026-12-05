@@ -59,15 +59,28 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
   );
 }
 
+/** Audio frequency field in a side drawer (where in the waterfall we listen or transmit). */
+export function HzField({ label, value, onChange }: { label: string; value: number; onChange: (hz: number) => void }) {
+  return (
+    <label className="hz">
+      <span>{label}</span>
+      <input className="mono" type="number" min={200} max={3000} step={10} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+      <span>Hz</span>
+    </label>
+  );
+}
+
 interface DrawerProps {
   open: boolean;
   onToggle: () => void;
   power: number;
   onPower: (v: number) => void;
+  txHz: number;
+  onTxHz: (hz: number) => void;
 }
 
 /** Right drawer: transmit audio level, which sets the power with VOX. */
-export function OutputDrawer({ open, onToggle, power, onPower }: DrawerProps) {
+export function OutputDrawer({ open, onToggle, power, onPower, txHz, onTxHz }: DrawerProps) {
   return (
     <aside className={`drawer right${open ? "" : " closed"}`}>
       <button className="ftab" onClick={onToggle} aria-expanded={open}>
@@ -82,6 +95,7 @@ export function OutputDrawer({ open, onToggle, power, onPower }: DrawerProps) {
           </div>
           <span className="val">{power}%</span>
           <span className="hint">{t("tx.powerHint")}</span>
+          <HzField label={t("tune.tx")} value={txHz} onChange={onTxHz} />
         </div>
       </div>
     </aside>
