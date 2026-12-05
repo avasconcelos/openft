@@ -1,7 +1,8 @@
 //! openft decoder backend built on [ft8_lib](https://github.com/kgoba/ft8_lib).
 //!
 //! SNR values are ft8_lib's rough estimate (sync score × 0.5), not the
-//! calibrated SNR WSJT-X reports.
+//! calibrated SNR WSJT-X reports. `dt_s` follows the WSJT-X convention:
+//! offset from the nominal transmission start, 0.5 s into the slot.
 
 mod ffi;
 
@@ -14,6 +15,9 @@ use openft_core::{validate_input, Decode, DecodeError, Decoder, Mode};
 static FT8LIB_LOCK: Mutex<()> = Mutex::new(());
 
 const MAX_DECODES: usize = 50;
+
+/// Transmissions nominally start 0.5 s into the slot (WSJT-X DT reference).
+const NOMINAL_START_S: f32 = 0.5;
 
 /// FT8/FT4 decoder backed by ft8_lib.
 ///
@@ -76,7 +80,7 @@ fn to_decode(d: &ffi::OpenftDecode) -> Decode {
         .collect();
     Decode {
         snr_db: d.snr,
-        dt_s: d.time_sec,
+        dt_s: d.time_sec - NOMINAL_START_S,
         freq_hz: d.freq_hz,
         message: String::from_utf8_lossy(&bytes).trim().to_string(),
     }
