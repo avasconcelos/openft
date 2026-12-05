@@ -16,6 +16,10 @@ import { Waterfall } from "./Waterfall";
 const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"]];
 /** Good input level range, WSJT-X scale (dB). */
 const LEVEL_LOW = 30, LEVEL_HIGH = 60, LEVEL_MAX = 90;
+/** Where to aim the average: the middle of the good range. */
+const LEVEL_IDEAL = (LEVEL_LOW + LEVEL_HIGH) / 2;
+/** Levels (about one a second) the average is taken over. */
+const LEVEL_AVG_N = 10;
 
 const stored = (key: string, fallback: string) => localStorage.getItem(`openft-${key}`) ?? fallback;
 
@@ -46,6 +50,7 @@ export function App() {
   const { theme, colors, advanced, wait73, policy, holdTx } = prefs;
   const [drawer, setDrawer] = useState(() => stored("drawer-in", "1") === "1");
   const [level, setLevel] = useState<number | null>(null);
+  const [levels, setLevels] = useState<number[]>([]);
   const [clock, setClock] = useState<api.Clock | null>(null);
   const [lost, setLost] = useState<string | null>(null);
   const [history, setHistory] = useState<Slot[]>([]);
@@ -121,6 +126,7 @@ export function App() {
     setQso(null);
     setLost(null);
     setLevel(null);
+    setLevels([]);
     setRadio(null);
     if (!r) return;
     await api.startListening(r.input).catch((err) => setLost(String(err)));
@@ -135,7 +141,7 @@ export function App() {
       api.onRx((e) => {
         // the waterfall pauses while we transmit: the receiver only hears us then
         if (e.kind === "spectrum") { if (!onAirRef.current) drawLine.current?.(e.binHz, e.bins); }
-        else if (e.kind === "level") setLevel(e.db);
+        else if (e.kind === "level") { setLevel(e.db); setLevels((l) => [...l, e.db].slice(-LEVEL_AVG_N)); }
         else if (e.kind === "audio") setLost(e.lost);
         else setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
       }),
@@ -282,7 +288,7 @@ export function App() {
       <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
-        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} />
+        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} />
         <section className="pane">
           <header>
             <h2>{t("pane.band")}</h2>
@@ -419,7 +425,7 @@ function Bars({ snr }: { snr: number }) {
   );
 }
 
-function InputDrawer({ open, onToggle, level, rxHz, onRxHz }: { open: boolean; onToggle: () => void; level: number | null; rxHz: number; onRxHz: (hz: number) => void }) {
+function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz }: { open: boolean; onToggle: () => void; level: number | null; avg: number | null; rxHz: number; onRxHz: (hz: number) => void }) {
   const pct = (db: number) => `${(Math.min(db, LEVEL_MAX) / LEVEL_MAX) * 100}%`;
   const hint = level === null ? "none" : level < LEVEL_LOW ? "low" : level > LEVEL_HIGH ? "high" : "good";
   return (
@@ -431,6 +437,10 @@ function InputDrawer({ open, onToggle, level, rxHz, onRxHz }: { open: boolean; o
             <div className="meterv">
               <div className="zone" style={{ bottom: pct(LEVEL_LOW), height: `calc(${pct(LEVEL_HIGH)} - ${pct(LEVEL_LOW)})` }} />
               <div className={`fill${level !== null && level > LEVEL_HIGH ? " hot" : level !== null && level < LEVEL_LOW ? " low" : ""}`} style={{ height: pct(level ?? 0) }} />
+            </div>
+            <div className="marks">
+              <i className="tri ideal" style={{ bottom: pct(LEVEL_IDEAL) }} title={t("rx.ideal", { db: LEVEL_IDEAL })} />
+              {avg !== null && <i className="tri avg" style={{ bottom: pct(avg) }} title={t("rx.avg", { db: Math.round(avg) })} />}
             </div>
           </div>
           <span className="val">{level === null ? "--" : Math.round(level)} dB</span>

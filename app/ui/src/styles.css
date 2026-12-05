@@ -340,3 +340,10 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 /* the same colours as the Rx and Tx lines on the waterfall */
 .drawer.left .tabhz, .drawer.left .hz input { color:var(--accent); }
 .drawer.right .tabhz, .drawer.right .hz input { color:var(--tx); }
+
+/* RX meter: average (filled) and ideal point (hollow) */
+.marks { position:relative; width:10px; }
+.tri { position:absolute; left:0; width:0; height:0; border-style:solid; border-width:6px 9px 6px 0; transform:translateY(50%); transition:bottom .4s; }
+.tri.avg { border-color:transparent var(--text) transparent transparent; z-index:1; }
+.tri.ideal { border-color:transparent var(--cq) transparent transparent; opacity:.55; }
+@media (prefers-reduced-motion: reduce) { .tri { transition:none; } }
