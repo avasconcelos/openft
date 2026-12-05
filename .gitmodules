@@ -1,0 +1,3 @@
+[submodule "vendor/ft8_lib"]
+	path = vendor/ft8_lib
+	url = https://github.com/kgoba/ft8_lib.git

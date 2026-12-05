@@ -1,0 +1,17 @@
+[package]
+name = "openft-cli"
+description = "Developer command line tools for openft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "openft-cli"
+path = "src/main.rs"
+
+[dependencies]
+openft-core.workspace = true
+openft-decoder-ft8lib.workspace = true
+clap.workspace = true
+hound.workspace = true

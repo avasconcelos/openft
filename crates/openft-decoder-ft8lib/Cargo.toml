@@ -1,0 +1,15 @@
+[package]
+name = "openft-decoder-ft8lib"
+description = "openft decoder backend using ft8_lib (MIT, Karlis Goba)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+links = "ft8"
+build = "build.rs"
+
+[dependencies]
+openft-core.workspace = true
+
+[build-dependencies]
+cc.workspace = true
