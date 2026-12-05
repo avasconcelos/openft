@@ -54,3 +54,28 @@ describe("qso", () => {
     expect(advance(q, [row("PY4KS K1ABC FN42")], ME)).toEqual(q);
   });
 });
+
+import { distanceKm, pickAnswer } from "./qso";
+
+describe("answers to my CQ", () => {
+  const cq = callCq(1500, true);
+  const heard = [row("PY4KS K1ABC FN42", -15), row("PY4KS JA1XYZ PM95", -20), row("PY4KS PY2AAA GG66", -3), row("W1SD PS8RV GI84", 5)];
+
+  it("strongest", () => {
+    expect(pickAnswer(cq, heard, ME, "strongest")?.message).toBe("PY4KS PY2AAA GG66");
+  });
+  it("farthest by grid", () => {
+    expect(pickAnswer(cq, heard, ME, "farthest")?.message).toBe("PY4KS JA1XYZ PM95");
+  });
+  it("manual never picks; nothing when nobody answered or not calling CQ", () => {
+    expect(pickAnswer(cq, heard, ME, "manual")).toBeNull();
+    expect(pickAnswer(cq, [row("W1SD PS8RV GI84")], ME, "strongest")).toBeNull();
+    expect(pickAnswer(replyTo(row("CQ K1ABC FN42"), ME)!, heard, ME, "strongest")).toBeNull();
+  });
+  it("distance between grids", () => {
+    expect(distanceKm("GH80", "GG66")).toBeGreaterThan(400);
+    expect(distanceKm("GH80", "GG66")).toBeLessThan(800);
+    expect(distanceKm("FN42", "FN42")).toBe(0);
+    expect(distanceKm("GH80", "XX")).toBeNull();
+  });
+});

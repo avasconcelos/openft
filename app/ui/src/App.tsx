@@ -3,7 +3,7 @@ import * as api from "./api";
 import type { Info } from "./message";
 import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { Waterfall } from "./Waterfall";
-import { advance, callCq, isEvenSlot, message, replyTo, sent, type Qso } from "./qso";
+import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { OutputDrawer, TxBar } from "./Tx";
 import { PALETTES } from "./waterfall";
 
@@ -41,6 +41,7 @@ export function App() {
   const [txError, setTxError] = useState<string | null>(null);
   const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
   const [power, setPower] = useState(() => Number(stored("power", "100")));
+  const [policy, setPolicy] = useState(() => stored("cq-policy", "strongest") as CqPolicy);
   const qsoRef = useRef<Qso | null>(null);
   qsoRef.current = qso;
   const txSlots = useRef<number[]>([]);
@@ -56,9 +57,10 @@ export function App() {
     for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["drawer-out", outOpen], ["hold-tx", holdTx]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
     localStorage.setItem("openft-wf-colors", colors);
     localStorage.setItem("openft-power", String(power));
+    localStorage.setItem("openft-cq-policy", policy);
     localStorage.setItem("openft-rx", String(rxHz));
     localStorage.setItem("openft-tx", String(txHz));
-  }, [advanced, drawer, outOpen, holdTx, rxHz, txHz, colors, power]);
+  }, [advanced, drawer, outOpen, holdTx, rxHz, txHz, colors, power, policy]);
 
   useEffect(() => {
     const unlisten = [
@@ -116,7 +118,10 @@ export function App() {
     const last = history.at(-1);
     if (!q || q.done || !last) return;
     const heard = last.decodes.map((d) => ({ ...d, slotMs: last.startMs }));
-    const next = advance(q, heard, me);
+    // someone answered our CQ: take them up if the policy says so (same frequency and period)
+    const picked = pickAnswer(q, heard, me, policy);
+    const answered = picked ? replyTo(picked, me) : null;
+    const next = answered && !answered.done ? { ...answered, freq: q.freq, even: q.even } : advance(q, heard, me);
     if (next === q) return;
     setQso(next);
     if (next.done) {
@@ -124,7 +129,7 @@ export function App() {
       setLastDone(next.dx);
       setQso(null);
     } else api.txUpdate(message(next, me));
-  }, [history, me]);
+  }, [history, me, policy]);
 
   const txBlocked =
     !settings?.output ? "Escolha a saída de áudio do rádio nas configurações" :
@@ -219,7 +224,8 @@ export function App() {
       </main>
 
       <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir} lastDone={lastDone}
-        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} />
+        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx}
+        policy={policy} onPolicy={setPolicy} />
 
       <TipLayer />
       {settings && (editing || !settings.callsign || !settings.input) && (

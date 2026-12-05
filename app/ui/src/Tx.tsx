@@ -1,4 +1,4 @@
-import type { Qso } from "./qso";
+import type { CqPolicy, Qso } from "./qso";
 import { stepLabel } from "./qso";
 
 const STEPS = ["CQ", "Sinal", "Confirmar", "Despedir"] as const;
@@ -12,10 +12,12 @@ interface BarProps {
   canCq: boolean;
   onCq: () => void;
   onStop: () => void;
+  policy: CqPolicy;
+  onPolicy: (p: CqPolicy) => void;
 }
 
 /** Footer: what the station is doing, the contact steps, and Call/Stop. */
-export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop }: BarProps) {
+export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, policy, onPolicy }: BarProps) {
   const active = !!qso && !qso.done;
   const state = active
     ? qso.dx ? `Em contato com ${qso.dx}` : "Chamando CQ"
@@ -40,6 +42,11 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
         )}
       </div>
       <div className="acts">
+        <select value={policy} onChange={(e) => onPolicy(e.target.value as CqPolicy)} aria-label="Quando responderem meu CQ" title="Quando responderem meu CQ">
+          <option value="strongest">Responder o mais forte</option>
+          <option value="farthest">Responder o mais distante</option>
+          <option value="manual">Eu escolho</option>
+        </select>
         {active || onAir ? (
           <button className="btn stop" onClick={onStop}>Parar</button>
         ) : (
