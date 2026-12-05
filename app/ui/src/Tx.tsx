@@ -86,6 +86,7 @@ export function OutputDrawer({ open, onToggle, power, onPower, txHz, onTxHz }: D
       <button className="ftab" onClick={onToggle} aria-expanded={open}>
         <span className="chev">{open ? "›" : "‹"}</span>
         <span className="lbl">{t("tx.title")}</span>
+        {!open && <span className="lbl tabhz mono">{txHz} Hz</span>}
       </button>
       <div className="drawer-body">
         <div className="lv">
