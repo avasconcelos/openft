@@ -28,7 +28,7 @@ while IFS= read -r -d '' wav; do
     [[ -e "$ref" ]] && continue
     # jt9 writes scratch files into -a/-t; keep them out of the corpus.
     (cd "$work" && jt9 "${flags[@]}" -a "$work" -t "$work" "$wav") \
-        | grep '~' | sed 's/[[:space:]]*$//' > "$ref"
+        | { grep '~' || true; } | sed 's/[[:space:]]*$//' > "$ref"
     echo "$ref: $(wc -l < "$ref") decodes"
     count=$((count + 1))
 done < <(find "$dir" -type f -iname '*.wav' -print0 | sort -z)
