@@ -92,7 +92,7 @@ export function OutputDrawer({ open, onToggle, power, onPower, txHz, onTxHz }: D
         <div className="lv">
           <h3>{t("tx.title")}</h3>
           <div className="gauge">
-            <input className="vert tx" type="range" min={0} max={100} value={power} onChange={(e) => onPower(Number(e.target.value))} aria-label={t("tx.level")} />
+            <input className="vert tx" type="range" min={0} max={100} value={power} onChange={(e) => onPower(Number(e.target.value))} aria-label={t("tx.level")} style={{ "--v": `${power}%` } as React.CSSProperties} />
           </div>
           <span className="val">{power}%</span>
           <span className="hint">{t("tx.powerHint")}</span>

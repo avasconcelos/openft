@@ -192,6 +192,12 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .meterv.tx .fill { background:var(--tx); transition:none; }
 input.vert { writing-mode:vertical-lr; direction:rtl; width:20px; margin:0; accent-color:var(--accent); cursor:pointer; }
 input.vert.tx { accent-color:var(--tx); }
+/* drawn by hand: WebKitGTK fills a vertical range from the wrong end */
+input.vert { -webkit-appearance:none; appearance:none; background:transparent; }
+input.vert::-webkit-slider-runnable-track { width:8px; border-radius:4px; background:linear-gradient(to top, var(--tx) var(--v, 0%), var(--line) var(--v, 0%)); }
+input.vert::-webkit-slider-thumb { -webkit-appearance:none; width:20px; height:20px; margin-left:-6px; border-radius:50%; background:var(--text); border:3px solid var(--tx); box-shadow:0 1px 4px rgba(0,0,0,.4); }
+input.vert:focus-visible { outline:none; }
+input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(in srgb, var(--tx) 40%, transparent); }
 
 @media (max-width: 1000px) {
   main { grid-template-columns:1fr; grid-template-rows:1fr 1fr; }
