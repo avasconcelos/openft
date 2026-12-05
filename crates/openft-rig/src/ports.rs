@@ -11,6 +11,8 @@ pub struct Port {
 }
 
 /// "usb-FTDI_USB__-__Serial-if00-port0" -> "FTDI USB Serial".
+// only Linux has /dev/serial/by-id names to tidy
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn pretty(by_id: &str) -> String {
     let s = by_id.strip_prefix("usb-").unwrap_or(by_id);
     let s = s.split("-if").next().unwrap_or(s);
