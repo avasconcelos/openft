@@ -200,7 +200,6 @@ input.vert.tx { accent-color:var(--tx); }
 .status .bad { color:var(--me); }
 .status .warn { color:var(--new); }
 .setup .acts { display:flex; gap:8px; justify-content:flex-end; }
-.sent { padding:0 8px 4px; display:flex; flex-direction:column; gap:4px; }
 .steps li { list-style:none; }
 .txmark { font-size:10px; font-weight:600; color:var(--tx); border:1px solid var(--tx); border-radius:4px; padding:0 4px; }
 .row.sent { background:color-mix(in srgb, var(--tx) 8%, transparent); }
