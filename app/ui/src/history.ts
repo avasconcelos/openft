@@ -41,3 +41,8 @@ export function visible(history: Slot[], filter: Filter, myCall: string, rxHz = 
     .map((s) => ({ label: s.label, startMs: s.startMs, rows: s.decodes.map((d) => ({ ...d, slotMs: s.startMs, info: parse(d.message, myCall) })).filter(keep) }))
     .filter((s) => s.rows.length > 0);
 }
+
+/** Drops the decodes of a slot we transmitted in: we only hear ourselves then. */
+export function withoutOwnTx(slot: Slot, txSlotsMs: number[]): Slot {
+  return txSlotsMs.includes(slot.startMs) ? { ...slot, decodes: [] } : slot;
+}

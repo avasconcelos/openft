@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
-import { addSlot, visible, type Filter, type Row, type Slot } from "./history";
+import { addSlot, visible, withoutOwnTx, type Filter, type Row, type Slot } from "./history";
 import { Waterfall } from "./Waterfall";
 import { advance, callCq, isEvenSlot, message, replyTo, sent, type Qso } from "./qso";
 import { OutputDrawer, TxBar } from "./Tx";
@@ -42,6 +42,7 @@ export function App() {
   const [power, setPower] = useState(() => Number(stored("power", "100")));
   const qsoRef = useRef<Qso | null>(null);
   qsoRef.current = qso;
+  const txSlots = useRef<number[]>([]);
   const onAirRef = useRef<string | null>(null);
   onAirRef.current = onAir;
   const drawLine = useRef<((binHz: number, bins: number[]) => void) | null>(null);
@@ -64,12 +65,13 @@ export function App() {
         if (e.kind === "spectrum") drawLine.current?.(e.binHz, e.bins);
         else if (e.kind === "level") setLevel(e.db);
         else if (e.kind === "audio") setLost(e.lost);
-        else setHistory((h) => addSlot(h, e));
+        else setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
       }),
       api.onClock(setClock),
       api.onTx((e) => {
         if (e.kind === "onAir") {
           setOnAir(e.message);
+          txSlots.current = [...txSlots.current, e.slotMs].slice(-20);
           setTxLog((l) => [...l, { slotMs: e.slotMs, message: e.message }].slice(-50));
         } else if (e.kind === "off") {
           const q = qsoRef.current;
