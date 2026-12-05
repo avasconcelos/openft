@@ -90,13 +90,15 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .tag.k-report { color:var(--qso); background:color-mix(in srgb, var(--qso) 15%, transparent); }
 .tag.k-bye, .tag.k-other { color:var(--muted); background:color-mix(in srgb, var(--muted) 12%, transparent); }
 .row .text { font-size:13px; cursor:default; }
-.tip .tag { margin-bottom:4px; }
-/* tooltip with the plain-words explanation of a message */
-.tip {
-  position:fixed; z-index:30; max-width:320px; padding:7px 10px; border-radius:8px; pointer-events:none;
-  background:var(--raised); color:var(--text); border:1px solid var(--line); box-shadow:0 8px 24px rgba(0,0,0,.3);
-  font-size:13px; line-height:1.4;
-}
+/* tooltip: just the coloured tag, solid so it reads over the list */
+.tip { position:fixed; z-index:30; pointer-events:none; margin:0; box-shadow:0 6px 18px rgba(0,0,0,.3); background-color:var(--raised); }
+.tip.k-cq { background-image:linear-gradient(color-mix(in srgb, var(--cq) 18%, transparent), color-mix(in srgb, var(--cq) 18%, transparent)); }
+.tip.k-me { background-image:linear-gradient(color-mix(in srgb, var(--me) 18%, transparent), color-mix(in srgb, var(--me) 18%, transparent)); }
+.tip.k-reply { background-image:linear-gradient(color-mix(in srgb, var(--reply) 18%, transparent), color-mix(in srgb, var(--reply) 18%, transparent)); }
+.tip.k-report { background-image:linear-gradient(color-mix(in srgb, var(--qso) 18%, transparent), color-mix(in srgb, var(--qso) 18%, transparent)); }
+/* raw message coloured by what it is */
+.text.k-cq { color:var(--cq); } .text.k-me { color:var(--me); } .text.k-reply { color:var(--reply); }
+.text.k-report { color:var(--qso); } .text.k-bye, .text.k-other { color:var(--muted); }
 .tag.k-new { color:var(--new); background:color-mix(in srgb, var(--new) 15%, transparent); }
 .raw { color:var(--muted); font-size:12px; }
 .sig { display:flex; gap:2px; align-items:flex-end; height:14px; }
@@ -198,5 +200,5 @@ input.vert.tx { accent-color:var(--tx); }
 .status .bad { color:var(--me); }
 .status .warn { color:var(--new); }
 .setup .acts { display:flex; gap:8px; justify-content:flex-end; }
-.sent { padding:0 8px 4px; }
+.sent { padding:0 8px 4px; display:flex; flex-direction:column; gap:4px; }
 .steps li { list-style:none; }
