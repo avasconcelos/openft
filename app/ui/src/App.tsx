@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
+import type { Info } from "./message";
 import { addSlot, visible, withoutOwnTx, type Filter, type Row, type Slot } from "./history";
 import { Waterfall } from "./Waterfall";
 import { advance, callCq, isEvenSlot, message, replyTo, sent, type Qso } from "./qso";
@@ -272,7 +273,7 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
             <div key={i} className="row" aria-selected={!!r.info.call && r.info.call === selected} onClick={() => onPick(r)} onDoubleClick={() => onReply(r)}>
               <span />
               <span className="call">{r.info.call ?? "—"}<span className="where">{r.info.grid ?? ""}</span></span>
-              <span><span className={`tag k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info.explain)} onMouseLeave={hideTip}>{r.info.text}</span><span className="raw mono">{r.message}</span></span>
+              <span className="text mono" onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
               <Bars snr={r.snr} />
               <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>
             </div>
@@ -376,12 +377,12 @@ function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (
   );
 }
 
-type Tip = { text: string; x: number; y: number } | null;
+type Tip = { info: Info; x: number; y: number } | null;
 let setTipGlobal: (t: Tip) => void = () => {};
 
-function showTip(e: React.MouseEvent, text: string) {
+function showTip(e: React.MouseEvent, info: Info) {
   const r = e.currentTarget.getBoundingClientRect();
-  setTipGlobal({ text, x: r.left, y: r.bottom + 6 });
+  setTipGlobal({ info, x: r.left, y: r.bottom + 6 });
 }
 function hideTip() {
   setTipGlobal(null);
@@ -396,7 +397,8 @@ export function TipLayer() {
   const below = tip.y + 80 < window.innerHeight;
   return (
     <div className="tip" role="tooltip" style={below ? { left: x, top: tip.y } : { left: x, bottom: window.innerHeight - tip.y + 30 }}>
-      {tip.text}
+      <span className={`tag k-${tip.info.kind}`}>{tip.info.text}</span>
+      <div>{tip.info.explain}</div>
     </div>
   );
 }
