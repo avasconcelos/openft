@@ -17,5 +17,4 @@ clap = { version = "4", features = ["derive"] }
 cc = "1"
 tempfile = "3"
 realfft = "3.5"
-rubato = "5.1"
-cpal = "0.18"
+cpal = { version = "0.18", features = ["pulseaudio"] }
