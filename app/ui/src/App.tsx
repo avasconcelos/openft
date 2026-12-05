@@ -273,7 +273,7 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
             <div key={i} className="row" aria-selected={!!r.info.call && r.info.call === selected} onClick={() => onPick(r)} onDoubleClick={() => onReply(r)}>
               <span />
               <span className="call">{r.info.call ?? "—"}<span className="where">{r.info.grid ?? ""}</span></span>
-              <span className="text mono" onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
+              <span className={`text mono k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
               <Bars snr={r.snr} />
               <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>
             </div>
@@ -396,9 +396,8 @@ export function TipLayer() {
   const x = Math.min(tip.x, window.innerWidth - 340);
   const below = tip.y + 80 < window.innerHeight;
   return (
-    <div className="tip" role="tooltip" style={below ? { left: x, top: tip.y } : { left: x, bottom: window.innerHeight - tip.y + 30 }}>
-      <span className={`tag k-${tip.info.kind}`}>{tip.info.text}</span>
-      <div>{tip.info.explain}</div>
-    </div>
+    <span className={`tip tag k-${tip.info.kind}`} role="tooltip" style={below ? { left: x, top: tip.y } : { left: x, bottom: window.innerHeight - tip.y + 30 }}>
+      {tip.info.text}
+    </span>
   );
 }
