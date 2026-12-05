@@ -1,6 +1,7 @@
 //! openft desktop app: Tauri shell around the receive pipeline.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod log;
 mod session;
 mod settings;
 mod tx;
@@ -162,6 +163,42 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     settings::save(&settings_path(&app)?, &settings).map_err(|e| e.to_string())
 }
 
+fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("log.adi"))
+        .map_err(|e| e.to_string())
+}
+
+/// Adds a finished contact to the log; returns it with its country filled in.
+#[tauri::command]
+fn log_contact(app: AppHandle, mut contact: log::Contact) -> Result<log::Contact, String> {
+    if let Some(c) = openft_core::country_of(&contact.call) {
+        contact.country = Some(c.name.clone());
+        contact.flag = c.flag.clone();
+    }
+    log::append(&log_path(&app)?, &contact).map_err(|e| e.to_string())?;
+    Ok(contact)
+}
+
+/// Every logged contact, oldest first.
+#[tauri::command]
+fn get_log(app: AppHandle) -> Result<Vec<log::Contact>, String> {
+    log::read(&log_path(&app)?).map_err(|e| e.to_string())
+}
+
+/// Copies the log to `path` (chosen by the user).
+#[tauri::command]
+fn export_log(app: AppHandle, path: PathBuf) -> Result<usize, String> {
+    let from = log_path(&app)?;
+    let n = log::read(&from).map_err(|e| e.to_string())?.len();
+    if n == 0 {
+        return Err("Ainda não há contatos no log".into());
+    }
+    std::fs::copy(&from, &path).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
 /// Starts (or restarts) listening on `input`.
 #[tauri::command]
 fn start_listening(app: AppHandle, state: State<AppState>, input: String) -> Result<(), String> {
@@ -191,6 +228,7 @@ fn start_listening(app: AppHandle, state: State<AppState>, input: String) -> Res
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             list_inputs,
@@ -202,7 +240,10 @@ fn main() {
             tx_start,
             tx_update,
             tx_halt,
-            tx_gain
+            tx_gain,
+            log_contact,
+            get_log,
+            export_log
         ])
         .run(tauri::generate_context!())
         .expect("error while running openft");

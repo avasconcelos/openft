@@ -47,3 +47,23 @@ export const onTx = (f: (e: TxEvent) => void) => listen<TxEvent>("tx", (e) => f(
 
 export const onRx = (f: (e: RxEvent) => void) => listen<RxEvent>("rx", (e) => f(e.payload));
 export const onClock = (f: (c: Clock) => void) => listen<Clock>("clock", (e) => f(e.payload));
+
+export interface Contact {
+  call: string;
+  grid: string | null;
+  band: string;
+  freqHz: number;
+  mode: string;
+  rstSent: string;
+  rstRcvd: string;
+  startMs: number;
+  endMs: number;
+  myCall: string;
+  myGrid: string;
+  country?: string | null;
+  flag?: string | null;
+}
+export const logContact = (contact: Contact) => invoke<Contact>("log_contact", { contact });
+export const getLog = () => invoke<Contact[]>("get_log");
+/** Copies the log to `path`; resolves to the number of contacts. */
+export const exportLog = (path: string) => invoke<number>("export_log", { path });

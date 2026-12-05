@@ -48,6 +48,19 @@ describe("qso", () => {
     expect(advance(q, [row("PY4KS K1ABC 73")], ME).done).toBe(true);
   });
 
+  it("remembers their grid and the report they gave us, for the log", () => {
+    let q: Qso = replyTo(row("CQ K1ABC FN42"), ME)!;
+    expect(q.grid).toBe("FN42");
+    q = advance(q, [row("PY4KS K1ABC -09")], ME);
+    expect(q).toMatchObject({ grid: "FN42", rcvd: "-09", report: "-12" });
+    let mine: Qso = replyTo(row("PY4KS W1XYZ EM10"), ME)!;
+    expect(mine.grid).toBe("EM10");
+    mine = advance(mine, [row("PY4KS W1XYZ R+03")], ME);
+    expect(mine.rcvd).toBe("+03");
+    expect(replyTo(row("PY4KS W1XYZ R-05"), ME)!.rcvd).toBe("-05");
+    expect(replyTo(row("CQ W1XYZ"), ME)!.grid).toBeUndefined();
+  });
+
   it("ignores messages from other stations or to others", () => {
     const q = replyTo(row("CQ K1ABC FN42"), ME)!;
     expect(advance(q, [row("PY4KS W1XYZ -09"), row("PU2ABC K1ABC -05")], ME)).toEqual(q);

@@ -24,6 +24,12 @@ export interface Qso {
   done: boolean;
   /** Slots already waited for their 73. */
   waited?: number;
+  /** Their grid, when they sent it. */
+  grid?: string;
+  /** Report they gave us, e.g. "-09". */
+  rcvd?: string;
+  /** When the contact started, ms. */
+  startMs?: number;
 }
 
 export interface Me {
@@ -78,21 +84,29 @@ function nextStep(extra: string): Step | "done" | null {
   return null;
 }
 
+/** What a message's last word tells us for the log: their grid or the report they gave us. */
+function learned(extra: string): Pick<Qso, "grid" | "rcvd"> {
+  if (GRID.test(extra) && extra !== "RR73") return { grid: extra };
+  const r = /^R?([+-]\d+)$/.exec(extra);
+  return r ? { rcvd: r[1] } : {};
+}
+
 /** Double-click on a decode: start (or continue) a contact with its sender. */
 export function replyTo(h: Heard, me: Me): Qso | null {
   const t = h.message.trim().split(/\s+/);
   const base = { report: formatReport(h.snr), even: !isEvenSlot(h.slotMs), freq: Math.round(h.freq), done: false };
   if (t[0] === "CQ") {
     const dx = t.length >= 4 ? t[2] : t[1];
-    return dx ? { ...base, step: "grid", dx } : null;
+    return dx ? { ...base, ...learned(t.length >= 3 ? t.at(-1)! : ""), step: "grid", dx } : null;
   }
   if (!isCall(t[0]) || !isCall(t[1])) return null;
+  const known = { ...base, ...learned(t[2] ?? ""), dx: t[1] };
   if (t[0] === me.call) {
     const s = nextStep(t[2] ?? "");
     if (!s) return null;
-    return s === "done" ? { ...base, step: "73", dx: t[1], done: true } : { ...base, step: s, dx: t[1] };
+    return s === "done" ? { ...known, step: "73", done: true } : { ...known, step: s };
   }
-  return { ...base, step: "grid", dx: t[1] };
+  return { ...known, step: "grid", rcvd: undefined };
 }
 
 /** New decodes arrived: move on if the other station answered us. */
@@ -108,11 +122,12 @@ export function advance(q: Qso, heard: Heard[], me: Me): Qso {
     if (t[0] !== me.call || t[1] !== q.dx) continue;
     const s = nextStep(t[2] ?? "");
     if (!s) continue;
-    if (s === "done") return { ...q, done: true };
+    const got = learned(t[2] ?? "");
+    if (s === "done") return { ...q, ...got, done: true };
     // their grid again means they did not get our report yet: keep sending it
     if (s === "report" && q.step !== "grid") continue;
     const report = q.step === "grid" ? formatReport(h.snr) : q.report;
-    if (s !== q.step) return { ...q, step: s, report };
+    if (s !== q.step) return { ...q, ...got, step: s, report };
   }
   return q;
 }
