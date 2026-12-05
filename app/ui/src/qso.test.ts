@@ -41,7 +41,11 @@ describe("qso", () => {
     q = advance(q, [row("PY4KS K1ABC R-08")], ME);
     expect(message(q, ME)).toBe("K1ABC PY4KS RR73");
     expect(sent(q, "K1ABC PY4KS R-15").done).toBe(false);
-    expect(sent(q, "K1ABC PY4KS RR73").done).toBe(true);
+    // after RR73 we wait for their 73
+    q = sent(q, "K1ABC PY4KS RR73");
+    expect(q).toMatchObject({ step: "wait73", done: false });
+    expect(stepLabel(q)).toBe("73");
+    expect(advance(q, [row("PY4KS K1ABC 73")], ME).done).toBe(true);
   });
 
   it("ignores messages from other stations or to others", () => {
@@ -77,5 +81,16 @@ describe("answers to my CQ", () => {
     expect(distanceKm("GH80", "GG66")).toBeLessThan(800);
     expect(distanceKm("FN42", "FN42")).toBe(0);
     expect(distanceKm("GH80", "XX")).toBeNull();
+  });
+});
+
+describe("waiting for 73", () => {
+  it("gives up waiting after 4 slots: the contact already counts", () => {
+    let q: Qso = sent(replyTo(row("PY4KS K1ABC R-08"), ME)!, "K1ABC PY4KS RR73");
+    for (let i = 0; i < 3; i++) {
+      q = advance(q, [], ME);
+      expect(q.done).toBe(false);
+    }
+    expect(advance(q, [], ME).done).toBe(true);
   });
 });

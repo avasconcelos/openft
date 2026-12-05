@@ -1,7 +1,7 @@
 import type { CqPolicy, Qso } from "./qso";
 import { stepLabel } from "./qso";
 
-const STEPS = ["CQ", "Sinal", "Confirmar", "Despedir"] as const;
+const STEPS = ["CQ", "Sinal", "Confirmar", "Despedir", "73"] as const;
 
 interface BarProps {
   qso: Qso | null;
@@ -35,7 +35,11 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
                 <li key={step} className={`step${i < now ? " done" : i === now ? " now" : ""}`}>{step}</li>,
               ])}
             </ol>
-            <div className="nextmsg"><small>Próxima mensagem</small> <span className="mono">{next}</span></div>
+            {qso.step === "wait73" ? (
+              <div className="nextmsg"><small>Aguardando o 73 de {qso.dx}</small></div>
+            ) : (
+              <div className="nextmsg"><small>Próxima mensagem</small> <span className="mono">{next}</span></div>
+            )}
           </>
         ) : (
           <div className="nextmsg"><small>{warning ?? "Clique duas vezes numa estação para responder"}</small></div>
