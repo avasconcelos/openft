@@ -41,6 +41,8 @@ export function App() {
   const [txError, setTxError] = useState<string | null>(null);
   const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
   const [power, setPower] = useState(() => Number(stored("power", "100")));
+  // "Your frequency" shows only what came after its last Clear
+  const [mineSince, setMineSince] = useState(0);
   const [policy, setPolicy] = useState(() => stored("cq-policy", "strongest") as CqPolicy);
   const [wait73, setWait73] = useState(() => stored("wait-73", "1") === "1");
   const wait73Ref = useRef(wait73);
@@ -114,7 +116,7 @@ export function App() {
 
   const myCall = settings?.callsign ?? "";
   const band = useMemo(() => visible(history, filter, myCall), [history, filter, myCall]);
-  const mine = useMemo(() => withSent(visible(history, "rx", myCall, rxHz), txLog, myCall).slice(-16), [history, myCall, rxHz, txLog]);
+  const mine = useMemo(() => withSent(visible(history, "rx", myCall, rxHz), txLog, myCall).filter((s) => s.startMs >= mineSince).slice(-16), [history, myCall, rxHz, txLog, mineSince]);
   const markers = useMemo(() => (history.length ? visible(history.slice(-1), "all", myCall)[0]?.rows.filter((r) => r.info.call) ?? [] : []), [history, myCall]);
 
   const me = useMemo(() => ({ call: myCall, grid: settings?.grid ?? "" }), [myCall, settings?.grid]);
@@ -221,7 +223,10 @@ export function App() {
           <DecodeList slots={band} selected={selected} onPick={choose} onReply={reply} empty={history.length ? "Nada com esse filtro ainda." : "Os contatos aparecem aqui a cada 15 segundos."} />
         </section>
         <section className="pane">
-          <header><h2>Sua frequência</h2><span className="raw mono">{rxHz} Hz</span></header>
+          <header>
+            <h2>Sua frequência</h2><span className="raw mono">{rxHz} Hz</span>
+            <button className="ghost" onClick={() => setMineSince(Date.now())}>Limpar</button>
+          </header>
           <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty="Clique no waterfall ou numa estação para escolher onde escutar." />
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} power={power} onPower={(v) => {
