@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Row } from "./history";
-import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall";
+import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall-math";
 
 /** dB above the line's noise floor that maps to the strongest colour. */
 const RANGE_DB = 25;

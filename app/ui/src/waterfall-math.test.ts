@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall";
+import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall-math";
 
 describe("waterfall", () => {
   it("maps frequency to x and back", () => {
