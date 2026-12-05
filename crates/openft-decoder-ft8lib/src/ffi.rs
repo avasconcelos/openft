@@ -33,4 +33,12 @@ extern "C" {
         out: *mut OpenftDecode,
         max_out: c_int,
     ) -> c_int;
+    pub fn openft_ft8lib_encode(
+        is_ft4: c_int,
+        text: *const c_char,
+        freq_hz: c_float,
+        sample_rate: c_int,
+        out: *mut c_float,
+        max_samples: c_int,
+    ) -> c_int;
 }

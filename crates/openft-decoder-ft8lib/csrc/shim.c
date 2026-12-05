@@ -2,12 +2,20 @@
 #include "shim.h"
 
 #include <common/monitor.h>
+#include <ft8/constants.h>
 #include <ft8/decode.h>
+#include <ft8/encode.h>
 #include <ft8/message.h>
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 #ifdef _MSC_VER
 char* stpcpy(char* dst, const char* src)
@@ -178,4 +186,100 @@ int openft_ft8lib_decode(int is_ft4, const float* samples, int num_samples, int 
     int n = decode_waterfall(&mon, out, max_out);
     monitor_free(&mon);
     return n;
+}
+
+/* ---- encoding (adapted from ft8_lib demo/gen_ft8.c) ---- */
+
+#define FT8_SYMBOL_BT 2.0f
+#define FT4_SYMBOL_BT 1.0f
+#define GFSK_CONST_K 5.336446f /* pi * sqrt(2 / log(2)) */
+
+static void gfsk_pulse(int n_spsym, float symbol_bt, float* pulse)
+{
+    for (int i = 0; i < 3 * n_spsym; ++i)
+    {
+        float t = i / (float)n_spsym - 1.5f;
+        float arg1 = GFSK_CONST_K * symbol_bt * (t + 0.5f);
+        float arg2 = GFSK_CONST_K * symbol_bt * (t - 0.5f);
+        pulse[i] = (erff(arg1) - erff(arg2)) / 2;
+    }
+}
+
+/* Heap buffers instead of the demo's VLAs: MSVC has no VLAs. */
+static int synth_gfsk(const uint8_t* symbols, int n_sym, float f0, float symbol_bt, float symbol_period,
+                      int signal_rate, float* signal)
+{
+    int n_spsym = (int)(0.5f + signal_rate * symbol_period);
+    int n_wave = n_sym * n_spsym;
+    float dphi_peak = (float)(2 * M_PI / n_spsym);
+    float* dphi = malloc(sizeof(float) * (size_t)(n_wave + 2 * n_spsym));
+    float* pulse = malloc(sizeof(float) * (size_t)(3 * n_spsym));
+    if (dphi == NULL || pulse == NULL)
+    {
+        free(dphi);
+        free(pulse);
+        return -1;
+    }
+
+    for (int i = 0; i < n_wave + 2 * n_spsym; ++i)
+        dphi[i] = (float)(2 * M_PI * f0 / signal_rate);
+
+    gfsk_pulse(n_spsym, symbol_bt, pulse);
+    for (int i = 0; i < n_sym; ++i)
+    {
+        int ib = i * n_spsym;
+        for (int j = 0; j < 3 * n_spsym; ++j)
+            dphi[j + ib] += dphi_peak * symbols[i] * pulse[j];
+    }
+    /* dummy symbols at both ends, equal to the first and last tone */
+    for (int j = 0; j < 2 * n_spsym; ++j)
+    {
+        dphi[j] += dphi_peak * pulse[j + n_spsym] * symbols[0];
+        dphi[j + n_sym * n_spsym] += dphi_peak * pulse[j] * symbols[n_sym - 1];
+    }
+
+    float phi = 0;
+    for (int k = 0; k < n_wave; ++k)
+    {
+        signal[k] = sinf(phi);
+        phi = fmodf(phi + dphi[k + n_spsym], (float)(2 * M_PI));
+    }
+
+    /* soften the first and last symbol edges */
+    int n_ramp = n_spsym / 8;
+    for (int i = 0; i < n_ramp; ++i)
+    {
+        float env = (float)((1 - cos(2 * M_PI * i / (2 * n_ramp))) / 2);
+        signal[i] *= env;
+        signal[n_wave - 1 - i] *= env;
+    }
+
+    free(dphi);
+    free(pulse);
+    return n_wave;
+}
+
+int openft_ft8lib_encode(int is_ft4, const char* text, float freq_hz, int sample_rate,
+                         float* out, int max_samples)
+{
+    if (text == NULL || out == NULL || sample_rate <= 0 || max_samples <= 0)
+        return -1;
+
+    ftx_message_t msg;
+    if (ftx_message_encode(&msg, &hash_if, text) != FTX_MESSAGE_RC_OK)
+        return -2;
+
+    uint8_t tones[FT4_NN > FT8_NN ? FT4_NN : FT8_NN];
+    int num_tones = is_ft4 ? FT4_NN : FT8_NN;
+    float symbol_period = is_ft4 ? FT4_SYMBOL_PERIOD : FT8_SYMBOL_PERIOD;
+    float symbol_bt = is_ft4 ? FT4_SYMBOL_BT : FT8_SYMBOL_BT;
+    if (is_ft4)
+        ft4_encode(msg.payload, tones);
+    else
+        ft8_encode(msg.payload, tones);
+
+    int n_spsym = (int)(0.5f + sample_rate * symbol_period);
+    if (num_tones * n_spsym > max_samples)
+        return -3;
+    return synth_gfsk(tones, num_tones, freq_hz, symbol_bt, symbol_period, sample_rate, out);
 }

@@ -2,13 +2,14 @@
 
 mod bench;
 mod format;
+mod slot;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use openft_core::{load_wav, Decoder, Mode};
-use openft_decoder_ft8lib::Ft8LibDecoder;
+use openft_decoder_ft8lib::{encode, Ft8LibDecoder};
 
 #[derive(Parser)]
 #[command(name = "openft-cli", about = "openft developer tools")]
@@ -28,6 +29,19 @@ enum Command {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
+    /// Generate a WAV file with one slot holding a transmission of MESSAGE.
+    Encode {
+        /// Mode: ft8 or ft4.
+        #[arg(long, default_value = "ft8")]
+        mode: Mode,
+        /// Audio frequency of the lowest tone, in Hz.
+        #[arg(long, default_value_t = 1500.0)]
+        freq: f32,
+        /// Message text, e.g. "CQ PY2XYZ GG66".
+        message: String,
+        /// Output WAV file (12 kHz, mono, 16-bit).
+        output: PathBuf,
+    },
     /// Decode every WAV that has a reference .txt next to it and score the result.
     Bench {
         /// Mode of the recordings: ft8 or ft4.
@@ -42,6 +56,12 @@ fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Decode { mode, files } => decode_files(mode, &files),
         Command::Bench { mode, dir } => bench_dir(mode, &dir),
+        Command::Encode {
+            mode,
+            freq,
+            message,
+            output,
+        } => encode_file(mode, freq, &message, &output),
     }
 }
 
@@ -161,4 +181,39 @@ fn collect_wavs(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn encode_file(mode: Mode, freq: f32, message: &str, output: &Path) -> ExitCode {
+    const RATE: u32 = 12_000;
+    let signal = match encode(mode, message, freq, RATE) {
+        Ok(signal) => signal,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let audio = slot::slot_audio(mode, &signal, RATE);
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: RATE,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let written = hound::WavWriter::create(output, spec).and_then(|mut w| {
+        for s in &audio {
+            // 0.5 amplitude leaves headroom when the file is played or mixed
+            w.write_sample((s * 0.5 * f32::from(i16::MAX)) as i16)?;
+        }
+        w.finalize()
+    });
+    match written {
+        Ok(()) => {
+            println!("{}: {mode:?} \"{message}\" at {freq} Hz", output.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{}: {e}", output.display());
+            ExitCode::FAILURE
+        }
+    }
 }
