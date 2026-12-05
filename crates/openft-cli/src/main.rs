@@ -1,8 +1,9 @@
 //! Developer tools for openft: decode WAV files and benchmark decoders.
 
+mod bench;
 mod format;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -27,11 +28,20 @@ enum Command {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
+    /// Decode every WAV that has a reference .txt next to it and score the result.
+    Bench {
+        /// Mode of the recordings: ft8 or ft4.
+        #[arg(long, default_value = "ft8")]
+        mode: Mode,
+        /// Folder searched recursively for `X.wav` + `X.txt` pairs.
+        dir: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Decode { mode, files } => decode_files(mode, &files),
+        Command::Bench { mode, dir } => bench_dir(mode, &dir),
     }
 }
 
@@ -67,4 +77,88 @@ fn decode_files(mode: Mode, files: &[PathBuf]) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn bench_dir(mode: Mode, dir: &Path) -> ExitCode {
+    let mut wavs = Vec::new();
+    if let Err(e) = collect_wavs(dir, &mut wavs) {
+        eprintln!("{}: {e}", dir.display());
+        return ExitCode::FAILURE;
+    }
+    wavs.sort();
+
+    let mut decoder = Ft8LibDecoder::new();
+    let mut total = bench::Score::default();
+    let mut files = 0;
+    println!(
+        "{:<40} {:>5} {:>5} {:>5} {:>5} {:>7}",
+        "file", "ref", "ok", "miss", "extra", "recall"
+    );
+    for wav in &wavs {
+        let txt = wav.with_extension("txt");
+        let Ok(reference) = std::fs::read_to_string(&txt) else {
+            continue;
+        };
+        let decoded = match load_wav(wav)
+            .map_err(|e| e.to_string())
+            .and_then(|(samples, rate)| {
+                decoder
+                    .decode(mode, &samples, rate)
+                    .map_err(|e| e.to_string())
+            }) {
+            Ok(decodes) => decodes
+                .iter()
+                .map(|d| bench::normalize_message(&d.message))
+                .collect::<Vec<_>>(),
+            Err(e) => {
+                eprintln!("{}: {e}", wav.display());
+                continue;
+            }
+        };
+        let s = bench::score(&bench::parse_reference(&reference), &decoded);
+        let name = wav.strip_prefix(dir).unwrap_or(wav).display().to_string();
+        println!(
+            "{:<40} {:>5} {:>5} {:>5} {:>5} {:>6.1}%",
+            name,
+            s.reference,
+            s.matched,
+            s.missed,
+            s.extra,
+            s.recall() * 100.0
+        );
+        total += s;
+        files += 1;
+    }
+    println!(
+        "{:<40} {:>5} {:>5} {:>5} {:>5} {:>6.1}%",
+        format!("TOTAL ({files} files)"),
+        total.reference,
+        total.matched,
+        total.missed,
+        total.extra,
+        total.recall() * 100.0
+    );
+    if files == 0 {
+        eprintln!(
+            "no .wav files with a matching .txt reference in {}",
+            dir.display()
+        );
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn collect_wavs(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_wavs(&path, out)?;
+        } else if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+        {
+            out.push(path);
+        }
+    }
+    Ok(())
 }
