@@ -26,7 +26,9 @@ pub enum AudioEvent {
 }
 
 /// Receives raw interleaved samples with their sample rate and channel count.
-pub(crate) type Sink = Box<dyn FnMut(&[f32], u32, u16) + Send>;
+/// Receives interleaved audio: samples, rate, channels, and how many seconds
+/// ago the first frame was captured (backend latency included).
+pub(crate) type Sink = Box<dyn FnMut(&[f32], u32, u16, f64) + Send>;
 /// Receives a stream error.
 pub(crate) type OnError = Box<dyn FnMut(String) + Send>;
 
@@ -48,7 +50,18 @@ impl Backend for CpalBackend {
         let stream = device
             .build_input_stream::<f32, _, _>(
                 cfg.config(),
-                move |data, _| sink(data, rate, channels),
+                move |data: &[f32], info: &cpal::InputCallbackInfo| {
+                    let frames = data.len() / usize::from(channels.max(1));
+                    let ts = info.timestamp();
+                    // fall back to the block length when the backend gives no latency
+                    let ago = ts
+                        .callback
+                        .checked_duration_since(ts.capture)
+                        .map(|d| d.as_secs_f64())
+                        .filter(|&d| d > 0.0)
+                        .unwrap_or(frames as f64 / f64::from(rate));
+                    sink(data, rate, channels, ago)
+                },
                 move |e| on_error(e.to_string()),
                 None,
             )
@@ -189,15 +202,14 @@ fn supervise(
 /// Resamples incoming audio, timestamps it and forwards it as blocks.
 fn make_sink(tx: Sender<AudioEvent>, last_data: Arc<AtomicU64>) -> Sink {
     let mut state: Option<(u32, u16, Resampler)> = None;
-    Box::new(move |data, rate, channels| {
+    Box::new(move |data, rate, channels, ago| {
         let arrived = now_utc();
         last_data.store(now_ms(), Ordering::Relaxed);
         if state.as_ref().map(|(r, c, _)| (*r, *c)) != Some((rate, channels)) {
             state = Some((rate, channels, Resampler::new(rate, channels)));
         }
         let resampler = &mut state.as_mut().expect("set above").2;
-        let frames = data.len() / usize::from(channels.max(1));
-        let first_in = arrived - frames as f64 / f64::from(rate);
+        let first_in = arrived - ago;
         let samples = resampler.process(data);
         if samples.is_empty() {
             return;
@@ -239,9 +251,13 @@ mod tests {
 
     impl Fake {
         fn feed(&self, n: usize) {
+            self.feed_late(n, n as f64 / 48_000.0);
+        }
+        /// Delivers `n` frames whose first frame was captured `ago` seconds earlier.
+        fn feed_late(&self, n: usize, ago: f64) {
             let mut c = self.0.lock().unwrap();
             if let Some(s) = c.sink.as_mut() {
-                s(&vec![0.1; n * 2], 48_000, 2);
+                s(&vec![0.1; n * 2], 48_000, 2, ago);
             }
         }
         fn unplug(&self) {
@@ -310,6 +326,27 @@ mod tests {
         // captured ~0.1 s before it was delivered, minus the filter delay
         assert!(t < before && t > before - 0.5, "t {t} vs {before}");
         assert!(db > 60.0, "level {db}");
+    }
+
+    #[test]
+    fn timestamps_include_backend_latency() {
+        // PulseAudio may hand over audio ~2 s after it was captured
+        let fake = Fake::default();
+        let cap = Capture::with_backend(
+            fake.clone(),
+            Duration::from_millis(20),
+            Duration::from_millis(500),
+        )
+        .unwrap();
+        wait_until(|| fake.is_open());
+        let before = now_utc();
+        fake.feed_late(4800, 2.0);
+        let (t, _, _) = next_block(&cap);
+        assert!(
+            (t - (before - 2.0)).abs() < 0.05,
+            "t {t} vs {}",
+            before - 2.0
+        );
     }
 
     #[test]

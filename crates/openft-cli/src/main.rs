@@ -1,7 +1,8 @@
-//! Developer tools for openft: decode WAV files and benchmark decoders.
+//! Developer tools for openft: decode WAV files, benchmark decoders and listen live.
 
 mod bench;
 mod format;
+mod listen;
 mod slot;
 
 use std::path::{Path, PathBuf};
@@ -42,6 +43,21 @@ enum Command {
         /// Output WAV file (12 kHz, mono, 16-bit).
         output: PathBuf,
     },
+    /// List the audio inputs.
+    Devices {
+        /// Also show virtual and duplicate entries.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Listen to an audio input and decode each slot live.
+    Listen {
+        /// Input id or part of its name (see `devices`).
+        #[arg(long)]
+        input: String,
+        /// Mode: ft8 or ft4.
+        #[arg(long, default_value = "ft8")]
+        mode: Mode,
+    },
     /// Decode every WAV that has a reference .txt next to it and score the result.
     Bench {
         /// Mode of the recordings: ft8 or ft4.
@@ -56,6 +72,8 @@ fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Decode { mode, files } => decode_files(mode, &files),
         Command::Bench { mode, dir } => bench_dir(mode, &dir),
+        Command::Devices { all } => listen::devices(all),
+        Command::Listen { input, mode } => listen::listen(&input, mode),
         Command::Encode {
             mode,
             freq,
