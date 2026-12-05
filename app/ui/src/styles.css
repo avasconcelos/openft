@@ -330,4 +330,7 @@ input.vert.tx { accent-color:var(--tx); }
 .lv .hz input::-webkit-inner-spin-button, .lv .hz input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
 .lv .hz input:focus { border-color:var(--accent); outline:none; }
 .lv { height:100%; }
-.ftab .tabhz { color:var(--text); font-size:12px; margin-top:4px; }
+.ftab .tabhz { font-size:12px; margin-top:4px; }
+/* the same colours as the Rx and Tx lines on the waterfall */
+.drawer.left .tabhz, .drawer.left .hz input { color:var(--accent); }
+.drawer.right .tabhz, .drawer.right .hz input { color:var(--tx); }
