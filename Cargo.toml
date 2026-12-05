@@ -25,3 +25,14 @@ cc = "1"
 tempfile = "3"
 realfft = "3.5"
 cpal = { version = "0.18", features = ["pulseaudio"] }
+
+# Audio runs in real time: keep the signal path optimized even in debug builds,
+# or the dev app drops samples and decodes nothing.
+[profile.dev.package.openft-audio]
+opt-level = 3
+[profile.dev.package.openft-core]
+opt-level = 3
+[profile.dev.package.openft-decoder-ft8lib]
+opt-level = 3
+[profile.dev.package."*"]
+opt-level = 2

@@ -13,3 +13,5 @@
 [data-theme="solarized"] { --bg:#002b36; --surface:#00232c; --raised:#073642; --line:#0f4a57; --text:#93a1a1; --muted:#657b83; --accent:#268bd2; --cq:#859900; --me:#dc322f; --new:#b58900; --tx:#cb4b16; --wf0:#001e26; --wf1:#6c71c4; --wf2:#2aa198; }
 [data-theme="solarlight"]{ --bg:#fdf6e3; --surface:#eee8d5; --raised:#fffbf0; --line:#d9d2bd; --text:#586e75; --muted:#93a1a1; --accent:#268bd2; --cq:#859900; --me:#dc322f; --new:#b58900; --tx:#cb4b16; --wf0:#eee8d5; --wf1:#268bd2; --wf2:#d33682; }
 [data-theme="github"]    { --bg:#ffffff; --surface:#f6f8fa; --raised:#ffffff; --line:#d0d7de; --text:#1f2328; --muted:#656d76; --accent:#0969da; --cq:#1a7f37; --me:#cf222e; --new:#9a6700; --tx:#bc4c00; --wf0:#f6f8fa; --wf1:#8250df; --wf2:#0969da; }
+:root { color-scheme:dark; }
+[data-theme="solarlight"], [data-theme="github"] { color-scheme:light; }

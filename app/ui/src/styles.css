@@ -35,7 +35,13 @@ button, select, input { font:inherit; color:inherit; }
 .seg { display:flex; background:var(--raised); border:1px solid var(--line); border-radius:7px; padding:2px; }
 .seg button { border:0; background:none; padding:2px 9px; border-radius:5px; cursor:pointer; color:var(--muted); font-size:13px; }
 .seg button[aria-pressed="true"] { background:var(--bg); color:var(--text); }
-select { background:var(--raised); border:1px solid var(--line); border-radius:7px; padding:3px 6px; font-size:13px; }
+/* drawn by us: the native GTK select ignores the theme */
+select {
+  appearance:none; -webkit-appearance:none; color:var(--text);
+  background:var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23888'/%3E%3C/svg%3E") no-repeat right 8px center;
+  border:1px solid var(--line); border-radius:7px; padding:3px 24px 3px 8px; font-size:13px; cursor:pointer;
+}
+select option { background:var(--raised); color:var(--text); }
 
 /* ---------- waterfall ---------- */
 .wf-wrap { position:relative; border-bottom:1px solid var(--line); background:var(--wf0); }
@@ -177,7 +183,8 @@ input.vert.tx { accent-color:var(--tx); }
 .setup h2 { margin:0; font-size:18px; }
 .setup p { margin:0; color:var(--muted); font-size:13px; }
 .setup label { display:flex; flex-direction:column; gap:4px; font-size:13px; }
-.setup input, .setup select { background:var(--surface); border:1px solid var(--line); border-radius:7px; padding:6px 8px; font-size:14px; }
+.setup input, .setup select { background-color:var(--surface); border:1px solid var(--line); border-radius:7px; padding:6px 8px; font-size:14px; }
 .setup .err { color:var(--me); font-size:13px; }
 .status .bad { color:var(--me); }
 .status .warn { color:var(--new); }
+.setup .acts { display:flex; gap:8px; justify-content:flex-end; }
