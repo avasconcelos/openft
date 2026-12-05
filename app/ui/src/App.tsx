@@ -5,7 +5,7 @@ import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type S
 import { Waterfall } from "./Waterfall";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { OutputDrawer, TxBar } from "./Tx";
-import { PALETTES } from "./waterfall";
+import { PALETTES } from "./waterfall-math";
 
 const THEMES: [string, string][] = [
   ["darcula", "Darcula"], ["onedark", "One Dark (Atom)"], ["dracula", "Dracula"], ["monokai", "Monokai"],
