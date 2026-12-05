@@ -3,6 +3,7 @@
 mod decoder;
 mod mode;
 mod slot;
+mod snr;
 mod spectrum;
 mod wav;
 
@@ -12,5 +13,6 @@ pub use slot::{
     decode_at_seconds, slot_of, SlotCollector, SlotId, UtcInstant, MAX_LATE_START_S,
     SLOT_SAMPLE_RATE,
 };
+pub use snr::snr_db;
 pub use spectrum::{bin_hz, Spectrum, SPECTRUM_MAX_HZ};
 pub use wav::{load_wav, WavError};
