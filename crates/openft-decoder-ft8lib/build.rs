@@ -29,13 +29,13 @@ fn main() {
     for src in sources {
         build.file(ft8.join(src));
     }
+    let prelude = manifest.join("csrc/prelude.h");
     if build.get_compiler().is_like_msvc() {
-        build.flag(format!(
-            "/FI{}",
-            manifest.join("csrc/msvc_compat.h").display()
-        ));
+        build.flag(format!("/FI{}", prelude.display()));
     } else {
         build
+            .flag("-include")
+            .flag(prelude.to_str().expect("non-UTF-8 path"))
             .define("HAVE_STPCPY", None)
             .std("c99")
             .define("_POSIX_C_SOURCE", "200809L");

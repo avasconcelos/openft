@@ -64,3 +64,17 @@ fn parallel_decoders_are_safe() {
         h.join().unwrap();
     }
 }
+
+#[test]
+fn dt_follows_wsjtx_convention() {
+    // WSJT-X reports DT 0.9 for this signal; raw ft8_lib time is ~1.5 s.
+    let (samples, rate) = load_wav(&corpus("20m_busy/test_01.wav")).unwrap();
+    let decodes = Ft8LibDecoder::new()
+        .decode(Mode::Ft8, &samples, rate)
+        .unwrap();
+    let cq = decodes
+        .iter()
+        .find(|d| d.message == "CQ IK4LZH JN54")
+        .unwrap();
+    assert!((cq.dt_s - 0.9).abs() < 0.3, "dt {}", cq.dt_s);
+}
