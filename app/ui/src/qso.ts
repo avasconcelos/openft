@@ -122,3 +122,41 @@ export function stepLabel(q: Qso): "CQ" | "Sinal" | "Confirmar" | "Despedir" {
     default: return "Despedir";
   }
 }
+
+/** Who to answer when several stations reply to our CQ. */
+export type CqPolicy = "strongest" | "farthest" | "manual";
+
+/** Centre of a 4-character Maidenhead grid square, in degrees. */
+function gridCentre(grid: string): [number, number] | null {
+  const g = grid.toUpperCase();
+  if (!/^[A-R]{2}\d{2}/.test(g)) return null;
+  const lon = (g.charCodeAt(0) - 65) * 20 - 180 + Number(g[2]) * 2 + 1;
+  const lat = (g.charCodeAt(1) - 65) * 10 - 90 + Number(g[3]) + 0.5;
+  return [lat, lon];
+}
+
+/** Great-circle distance between two grid squares, km; null if either is invalid. */
+export function distanceKm(a: string, b: string): number | null {
+  const p = gridCentre(a), q = gridCentre(b);
+  if (!p || !q) return null;
+  const rad = Math.PI / 180;
+  const [la1, lo1, la2, lo2] = [p[0] * rad, p[1] * rad, q[0] * rad, q[1] * rad];
+  const h = Math.sin((la2 - la1) / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin((lo2 - lo1) / 2) ** 2;
+  return Math.round(2 * 6371 * Math.asin(Math.sqrt(h)));
+}
+
+/** While calling CQ: the answer to take up under `policy`, or null to keep calling. */
+export function pickAnswer(q: Qso, heard: Heard[], me: Me, policy: CqPolicy): Heard | null {
+  if (q.step !== "cq" || policy === "manual") return null;
+  const answers = heard.filter((h) => {
+    const t = h.message.trim().split(/\s+/);
+    return t[0] === me.call && isCall(t[1]);
+  });
+  if (!answers.length) return null;
+  const score = (h: Heard) => {
+    if (policy === "strongest") return h.snr;
+    const grid = h.message.trim().split(/\s+/)[2] ?? "";
+    return distanceKm(me.grid, grid) ?? -1;
+  };
+  return answers.reduce((best, h) => (score(h) > score(best) ? h : best));
+}
