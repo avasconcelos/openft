@@ -94,3 +94,10 @@ describe("waiting for 73", () => {
     expect(advance(q, [], ME).done).toBe(true);
   });
 });
+
+describe("not waiting for 73", () => {
+  it("contact ends as soon as RR73 is sent", () => {
+    const q = replyTo(row("PY4KS K1ABC R-08"), ME)!;
+    expect(sent(q, "K1ABC PY4KS RR73", false).done).toBe(true);
+  });
+});

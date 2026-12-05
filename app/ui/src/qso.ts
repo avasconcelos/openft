@@ -117,11 +117,11 @@ export function advance(q: Qso, heard: Heard[], me: Me): Qso {
   return q;
 }
 
-/** A transmission ended: after RR73 we wait for their 73; our 73 closes the contact. */
-export function sent(q: Qso, msg: string): Qso {
+/** A transmission ended: after RR73 we wait for their 73 (when `wait73`); our 73 closes the contact. */
+export function sent(q: Qso, msg: string, wait73 = true): Qso {
   const last = msg.trim().split(/\s+/).at(-1);
   if (!q.dx) return q;
-  if (last === "RR73") return { ...q, step: "wait73", waited: 0 };
+  if (last === "RR73") return wait73 ? { ...q, step: "wait73", waited: 0 } : { ...q, done: true };
   return last === "73" ? { ...q, done: true } : q;
 }
 
