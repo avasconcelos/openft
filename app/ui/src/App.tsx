@@ -441,6 +441,7 @@ function InputDrawer({ open, onToggle, level, rxHz, onRxHz }: { open: boolean; o
       <button className="ftab" onClick={onToggle} aria-expanded={open}>
         <span className="chev">{open ? "‹" : "›"}</span>
         <span className="lbl">{t("rx.title")}</span>
+        {!open && <span className="lbl tabhz mono">{rxHz} Hz</span>}
       </button>
     </aside>
   );
