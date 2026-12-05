@@ -9,8 +9,12 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// Own callsign, used to highlight who called you.
     pub callsign: String,
+    /// Own Maidenhead locator (4 characters are sent in CQ).
+    pub grid: String,
     /// Audio input id (see `openft_audio::list_inputs`).
     pub input: String,
+    /// Audio output id that feeds the radio (see `openft_audio::list_outputs`).
+    pub output: String,
 }
 
 /// Reads settings; a missing or damaged file gives the defaults.
@@ -42,7 +46,9 @@ mod tests {
         assert_eq!(load(&path), Settings::default());
         let s = Settings {
             callsign: "PY2XYZ".into(),
+            grid: "GG66".into(),
             input: "pulseaudio:x".into(),
+            output: "pulseaudio:y".into(),
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);
