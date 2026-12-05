@@ -15,6 +15,8 @@ export interface Slot {
 
 export interface Row extends Decode {
   info: Info;
+  /** Start of the slot it was heard in, ms. */
+  slotMs: number;
 }
 
 export type Filter = "all" | "cq" | "me" | "rx";
@@ -36,6 +38,6 @@ export function visible(history: Slot[], filter: Filter, myCall: string, rxHz = 
     (filter === "me" && r.info.kind === "me") ||
     (filter === "rx" && (r.info.kind === "me" || Math.abs(r.freq - rxHz) <= RX_WINDOW_HZ));
   return history
-    .map((s) => ({ label: s.label, startMs: s.startMs, rows: s.decodes.map((d) => ({ ...d, info: parse(d.message, myCall) })).filter(keep) }))
+    .map((s) => ({ label: s.label, startMs: s.startMs, rows: s.decodes.map((d) => ({ ...d, slotMs: s.startMs, info: parse(d.message, myCall) })).filter(keep) }))
     .filter((s) => s.rows.length > 0);
 }

@@ -4,7 +4,10 @@ import type { Slot } from "./history";
 
 export interface Settings {
   callsign: string;
+  grid: string;
   input: string;
+  /** Output that feeds the radio. */
+  output: string;
 }
 export interface Input {
   id: string;
@@ -25,6 +28,22 @@ export const listInputs = () => invoke<Input[]>("list_inputs");
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
 export const startListening = (input: string) => invoke<void>("start_listening", { input });
+
+export type TxEvent =
+  | { kind: "queued"; message: string; slotMs: number }
+  | { kind: "onAir"; message: string; slotMs: number }
+  | { kind: "off" }
+  | { kind: "halted"; reason: string };
+
+export const listOutputs = () => invoke<Input[]>("list_outputs");
+export const openOutput = (output: string, gain: number) => invoke<void>("open_output", { output, gain });
+/** User action only: starts transmitting. */
+export const txStart = (message: string, freq: number, even: boolean) => invoke<void>("tx_start", { message, freq, even });
+/** Auto-sequence: changes the message, never starts a transmission. */
+export const txUpdate = (message: string) => invoke<void>("tx_update", { message });
+export const txHalt = () => invoke<void>("tx_halt");
+export const txGain = (gain: number) => invoke<void>("tx_gain", { gain });
+export const onTx = (f: (e: TxEvent) => void) => listen<TxEvent>("tx", (e) => f(e.payload));
 
 export const onRx = (f: (e: RxEvent) => void) => listen<RxEvent>("rx", (e) => f(e.payload));
 export const onClock = (f: (c: Clock) => void) => listen<Clock>("clock", (e) => f(e.payload));

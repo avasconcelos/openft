@@ -188,3 +188,5 @@ input.vert.tx { accent-color:var(--tx); }
 .status .bad { color:var(--me); }
 .status .warn { color:var(--new); }
 .setup .acts { display:flex; gap:8px; justify-content:flex-end; }
+.sent { padding:0 8px 4px; }
+.steps li { list-style:none; }

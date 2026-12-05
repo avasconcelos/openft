@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { advance, callCq, message, replyTo, sent, stepLabel, type Qso } from "./qso";
+
+const ME = { call: "PY4KS", grid: "GH80AC" };
+const row = (msg: string, snr = -12, slotMs = 15_000) => ({ message: msg, snr, freq: 1200, slotMs });
+
+describe("qso", () => {
+  it("CQ message uses 4-character grid", () => {
+    const q = callCq(1500, true);
+    expect(message(q, ME)).toBe("CQ PY4KS GH80");
+    expect(stepLabel(q)).toBe("CQ");
+  });
+
+  it("replying to a CQ sends my grid in the opposite period", () => {
+    const q = replyTo(row("CQ K1ABC FN42", -7, 15_000), ME)!; // odd slot
+    expect(q).toMatchObject({ dx: "K1ABC", step: "grid", report: "-07", even: true, freq: 1200 });
+    expect(message(q, ME)).toBe("K1ABC PY4KS GH80");
+  });
+
+  it("replying to someone who called me continues their sequence", () => {
+    expect(replyTo(row("PY4KS K1ABC FN42", 3, 0), ME)).toMatchObject({ step: "report", report: "+03", even: false });
+    expect(message(replyTo(row("PY4KS K1ABC -10"), ME)!, ME)).toBe("K1ABC PY4KS R-12");
+    expect(message(replyTo(row("PY4KS K1ABC R-10"), ME)!, ME)).toBe("K1ABC PY4KS RR73");
+    expect(message(replyTo(row("PY4KS K1ABC RR73"), ME)!, ME)).toBe("K1ABC PY4KS 73");
+    expect(replyTo(row("TNX 73 GL"), ME)).toBeNull();
+  });
+
+  it("answering a CQ: full sequence", () => {
+    let q: Qso = replyTo(row("CQ K1ABC FN42"), ME)!;
+    q = advance(q, [row("PY4KS K1ABC -09")], ME);
+    expect(message(q, ME)).toBe("K1ABC PY4KS R-12");
+    q = advance(q, [row("PY4KS K1ABC RR73")], ME);
+    expect(message(q, ME)).toBe("K1ABC PY4KS 73");
+    q = sent(q, "K1ABC PY4KS 73");
+    expect(q.done).toBe(true);
+  });
+
+  it("my CQ answered: full sequence ends after RR73 is sent", () => {
+    let q: Qso = replyTo(row("PY4KS K1ABC FN42", -15), ME)!;
+    expect(message(q, ME)).toBe("K1ABC PY4KS -15");
+    q = advance(q, [row("PY4KS K1ABC R-08")], ME);
+    expect(message(q, ME)).toBe("K1ABC PY4KS RR73");
+    expect(sent(q, "K1ABC PY4KS R-15").done).toBe(false);
+    expect(sent(q, "K1ABC PY4KS RR73").done).toBe(true);
+  });
+
+  it("ignores messages from other stations or to others", () => {
+    const q = replyTo(row("CQ K1ABC FN42"), ME)!;
+    expect(advance(q, [row("PY4KS W1XYZ -09"), row("PU2ABC K1ABC -05")], ME)).toEqual(q);
+  });
+
+  it("CQ never moves on by itself: you choose who to answer", () => {
+    const q = callCq(1500, true);
+    expect(advance(q, [row("PY4KS K1ABC FN42")], ME)).toEqual(q);
+  });
+});
