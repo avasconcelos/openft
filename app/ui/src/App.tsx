@@ -10,7 +10,7 @@ import { describe, type Info } from "./message";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
 import { radioName, SettingsScreen, usable, type Prefs, type Tab } from "./Settings";
-import { OutputDrawer, TxBar } from "./Tx";
+import { HzField, OutputDrawer, TxBar } from "./Tx";
 import { Waterfall } from "./Waterfall";
 
 const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"]];
@@ -275,12 +275,6 @@ export function App() {
             items={BANDS.map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand])} />
         </div>
         <div className="side end">
-        {advanced && (
-          <div className="tune">
-            <label>{t("tune.rx")} <input type="number" min={200} max={3000} value={rxHz} onChange={(e) => pick(Number(e.target.value), false)} /> Hz</label>
-            <label>{t("tune.tx")} <input type="number" min={200} max={3000} value={txHz} onChange={(e) => setTxHz(Number(e.target.value))} /> Hz</label>
-          </div>
-        )}
         <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
         </div>
       </header>
@@ -288,7 +282,7 @@ export function App() {
       <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
-        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} />
+        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} />
         <section className="pane">
           <header>
             <h2>{t("pane.band")}</h2>
@@ -307,7 +301,7 @@ export function App() {
           <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
           <Contacts list={contacts.filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
         </section>
-        <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} power={power} onPower={(v) => {
+        <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={setTxHz} power={power} onPower={(v) => {
           setPower(v);
           api.txGain(v / 100).catch(() => {});
         }} />
@@ -425,7 +419,7 @@ function Bars({ snr }: { snr: number }) {
   );
 }
 
-function InputDrawer({ open, onToggle, level }: { open: boolean; onToggle: () => void; level: number | null }) {
+function InputDrawer({ open, onToggle, level, rxHz, onRxHz }: { open: boolean; onToggle: () => void; level: number | null; rxHz: number; onRxHz: (hz: number) => void }) {
   const pct = (db: number) => `${(Math.min(db, LEVEL_MAX) / LEVEL_MAX) * 100}%`;
   const hint = level === null ? "none" : level < LEVEL_LOW ? "low" : level > LEVEL_HIGH ? "high" : "good";
   return (
@@ -441,6 +435,7 @@ function InputDrawer({ open, onToggle, level }: { open: boolean; onToggle: () =>
           </div>
           <span className="val">{level === null ? "--" : Math.round(level)} dB</span>
           <span className={`hint ${hint === "good" ? "ok" : "bad"}`}>{t(`rx.${hint}`)}</span>
+          <HzField label={t("tune.rx")} value={rxHz} onChange={onRxHz} />
         </div>
       </div>
       <button className="ftab" onClick={onToggle} aria-expanded={open}>
