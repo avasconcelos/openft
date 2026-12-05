@@ -1,0 +1,41 @@
+import { parse, type Info } from "./message";
+
+export interface Decode {
+  snr: number;
+  dt: number;
+  freq: number;
+  message: string;
+}
+
+export interface Slot {
+  label: string;
+  startMs: number;
+  decodes: Decode[];
+}
+
+export interface Row extends Decode {
+  info: Info;
+}
+
+export type Filter = "all" | "cq" | "me" | "rx";
+
+/** Slots kept on screen (10 minutes of FT8). */
+export const MAX_SLOTS = 40;
+/** How far from the Rx frequency a signal still counts as "on your frequency", in Hz. */
+export const RX_WINDOW_HZ = 60;
+
+export function addSlot(history: Slot[], slot: Slot): Slot[] {
+  return [...history, slot].slice(-MAX_SLOTS);
+}
+
+/** Slots with their rows after the filter; slots left empty are dropped. */
+export function visible(history: Slot[], filter: Filter, myCall: string, rxHz = 0) {
+  const keep = (r: Row) =>
+    filter === "all" ||
+    (filter === "cq" && r.info.kind === "cq") ||
+    (filter === "me" && r.info.kind === "me") ||
+    (filter === "rx" && (r.info.kind === "me" || Math.abs(r.freq - rxHz) <= RX_WINDOW_HZ));
+  return history
+    .map((s) => ({ label: s.label, startMs: s.startMs, rows: s.decodes.map((d) => ({ ...d, info: parse(d.message, myCall) })).filter(keep) }))
+    .filter((s) => s.rows.length > 0);
+}
