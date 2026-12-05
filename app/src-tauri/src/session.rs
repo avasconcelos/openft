@@ -59,6 +59,7 @@ pub fn run(
     let decoder = std::thread::spawn(move || {
         let mut decoder = Ft8LibDecoder::new();
         for (id, samples) in slot_rx {
+            // a failed decode shows as an empty slot
             let mut decodes = decoder
                 .decode(id.mode, &samples, SLOT_SAMPLE_RATE)
                 .unwrap_or_default();

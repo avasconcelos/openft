@@ -28,6 +28,7 @@ export function App() {
   const [txHz, setTxHz] = useState(() => Number(stored("tx", "1500")));
   const [holdTx, setHoldTx] = useState(() => stored("hold-tx", "0") === "1");
   const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const drawLine = useRef<((binHz: number, bins: number[]) => void) | null>(null);
 
   useEffect(() => {
@@ -98,7 +99,7 @@ export function App() {
         <select value={theme} onChange={(e) => setTheme(e.target.value)} aria-label="Tema">
           {THEMES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
-        <button className="ghost" onClick={() => setSettings((s) => s && { ...s, callsign: "" })}>{myCall || "Configurar"}</button>
+        <button className="ghost" onClick={() => setEditing(true)}>{myCall || "Configurar"}</button>
       </header>
 
       <Waterfall subscribe={subscribe} theme={theme} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />
@@ -130,8 +131,9 @@ export function App() {
         </div>
       </footer>
 
-      {settings && (!settings.callsign || !settings.input) && (
-        <Setup initial={settings} onDone={async (s) => {
+      {settings && (editing || !settings.callsign || !settings.input) && (
+        <Setup initial={settings} onCancel={settings.callsign && settings.input ? () => setEditing(false) : undefined} onDone={async (s) => {
+          setEditing(false);
           await api.saveSettings(s);
           setSettings(s);
           setLost(null);
@@ -209,7 +211,7 @@ function InputDrawer({ open, onToggle, level }: { open: boolean; onToggle: () =>
   );
 }
 
-function Setup({ initial, onDone }: { initial: api.Settings; onDone: (s: api.Settings) => Promise<void> }) {
+function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (s: api.Settings) => Promise<void>; onCancel?: () => void }) {
   const [callsign, setCallsign] = useState(initial.callsign);
   const [input, setInput] = useState(initial.input);
   const [inputs, setInputs] = useState<api.Input[] | null>(null);
@@ -230,9 +232,9 @@ function Setup({ initial, onDone }: { initial: api.Settings; onDone: (s: api.Set
     }
   };
   return (
-    <div className="setup">
+    <div className="setup" onKeyDown={(e) => e.key === "Escape" && onCancel?.()}>
       <form onSubmit={submit}>
-        <h2>Vamos começar</h2>
+        <h2>{onCancel ? "Configurações" : "Vamos começar"}</h2>
         <p>Seu indicativo serve para destacar quem chamou você.</p>
         <label>Seu indicativo<input className="mono" value={callsign} onChange={(e) => setCallsign(e.target.value)} placeholder="PY2ABC" required autoFocus /></label>
         <label>De onde vem o áudio do rádio
@@ -242,7 +244,10 @@ function Setup({ initial, onDone }: { initial: api.Settings; onDone: (s: api.Set
           </select>
         </label>
         {error && <span className="err">{error}</span>}
-        <button className="btn go" disabled={!callsign.trim() || !input}>Começar a ouvir</button>
+        <div className="acts">
+          {onCancel && <button type="button" className="btn plain" onClick={onCancel}>Cancelar</button>}
+          <button className="btn go" disabled={!callsign.trim() || !input}>{onCancel ? "Salvar" : "Começar a ouvir"}</button>
+        </div>
       </form>
     </div>
   );
