@@ -1,0 +1,13 @@
+[package]
+name = "openft-rig"
+description = "Radio control (CAT) through Hamlib's rigctld"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+serialport = { version = "4", default-features = false }

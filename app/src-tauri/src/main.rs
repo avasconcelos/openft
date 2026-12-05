@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod log;
+mod rig;
 mod session;
 mod settings;
 mod tx;
@@ -33,6 +34,7 @@ struct Transmitter {
 struct AppState {
     listening: Mutex<Option<Listening>>,
     transmitter: Mutex<Option<Transmitter>>,
+    rig: Mutex<Option<rig::RigConn>>,
 }
 
 #[derive(Serialize)]
@@ -163,6 +165,74 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     settings::save(&settings_path(&app)?, &settings).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+struct ModelOut {
+    id: u32,
+    maker: String,
+    name: String,
+}
+
+/// Radio models Hamlib knows.
+#[tauri::command]
+fn rig_models() -> Result<Vec<ModelOut>, String> {
+    let list = openft_rig::models().map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|m| ModelOut {
+            id: m.id,
+            maker: m.maker,
+            name: m.name,
+        })
+        .collect())
+}
+
+#[derive(Serialize)]
+struct PortOut {
+    path: String,
+    name: String,
+}
+
+/// Serial ports a radio can be on.
+#[tauri::command]
+fn rig_ports() -> Vec<PortOut> {
+    openft_rig::ports()
+        .into_iter()
+        .map(|p| PortOut {
+            path: p.path,
+            name: p.name,
+        })
+        .collect()
+}
+
+/// Connects to the radio (closing any earlier connection) and returns its
+/// first reading. Model 0 just disconnects.
+#[tauri::command]
+fn rig_connect(
+    app: AppHandle,
+    state: State<AppState>,
+    rig: rig::RigSettings,
+) -> Result<Option<rig::RigEvent>, String> {
+    let mut slot = state.rig.lock().map_err(|e| e.to_string())?;
+    *slot = None; // frees the serial port first
+    if rig.model == 0 {
+        return Ok(None);
+    }
+    let emit = Arc::new(move |e: rig::RigEvent| {
+        let _ = app.emit("rig", e);
+    });
+    let (conn, first) = rig::RigConn::open(&rig, emit).map_err(|e| e.to_string())?;
+    *slot = Some(conn);
+    Ok(Some(first))
+}
+
+/// Tunes the radio. Does not transmit.
+#[tauri::command]
+fn rig_set_freq(state: State<AppState>, hz: u64) -> Result<(), String> {
+    let slot = state.rig.lock().map_err(|e| e.to_string())?;
+    let conn = slot.as_ref().ok_or("O rádio não está conectado")?;
+    conn.set_frequency(hz).map_err(|e| e.to_string())
+}
+
 fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
@@ -271,7 +341,11 @@ fn main() {
             get_log,
             export_log,
             save_log,
-            import_log
+            import_log,
+            rig_models,
+            rig_ports,
+            rig_connect,
+            rig_set_freq
         ])
         .run(tauri::generate_context!())
         .expect("error while running openft");

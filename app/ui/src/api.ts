@@ -8,6 +8,15 @@ export interface Settings {
   input: string;
   /** Output that feeds the radio. */
   output: string;
+  /** Radio control (CAT); model 0 = none. */
+  rig: RigSettings;
+}
+export interface RigSettings {
+  /** Hamlib model number; 2 = a rigctld already running. */
+  model: number;
+  /** Serial port, or "host:port" for model 2. */
+  port: string;
+  baud: number;
 }
 export interface Input {
   id: string;
@@ -70,3 +79,14 @@ export const exportLog = (path: string) => invoke<number>("export_log", { path }
 /** Replaces the whole log (after an edit or delete); resolves to it as saved. */
 export const saveLog = (contacts: Contact[]) => invoke<Contact[]>("save_log", { contacts });
 export const importLog = (path: string) => invoke<{ added: number; skipped: number }>("import_log", { path });
+
+export type RigEvent =
+  | { kind: "state"; freqHz: number; mode: string }
+  | { kind: "lost"; reason: string };
+export const rigModels = () => invoke<{ id: number; maker: string; name: string }[]>("rig_models");
+export const rigPorts = () => invoke<{ path: string; name: string }[]>("rig_ports");
+/** Connects (model 0 disconnects); resolves to the first reading. */
+export const rigConnect = (rig: RigSettings) => invoke<RigEvent | null>("rig_connect", { rig });
+/** Tunes the radio. Never transmits. */
+export const rigSetFreq = (hz: number) => invoke<void>("rig_set_freq", { hz });
+export const onRig = (f: (e: RigEvent) => void) => listen<RigEvent>("rig", (e) => f(e.payload));

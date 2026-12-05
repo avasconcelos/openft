@@ -9,3 +9,17 @@ export const dialOf = (band: string) => BANDS.find(([b]) => b === band)?.[1] ?? 
 
 /** Contacts made on the current UTC day (the day loggers use). */
 export const isToday = (ms: number, now = Date.now()) => Math.floor(ms / 86_400_000) === Math.floor(now / 86_400_000);
+
+/** Amateur band edges, Hz (widest of the three ITU regions). */
+const EDGES: [band: string, lo: number, hi: number][] = [
+  ["160m", 1_800_000, 2_000_000], ["80m", 3_500_000, 4_000_000], ["60m", 5_250_000, 5_450_000],
+  ["40m", 7_000_000, 7_300_000], ["30m", 10_100_000, 10_150_000], ["20m", 14_000_000, 14_350_000],
+  ["17m", 18_068_000, 18_168_000], ["15m", 21_000_000, 21_450_000], ["12m", 24_890_000, 24_990_000],
+  ["10m", 28_000_000, 29_700_000], ["6m", 50_000_000, 54_000_000],
+];
+
+/** Band of a radio frequency, or null outside the amateur bands. */
+export const bandOf = (hz: number) => EDGES.find(([, lo, hi]) => hz >= lo && hz <= hi)?.[0] ?? null;
+
+/** "21074000" -> "21.074.000" */
+export const formatHz = (hz: number) => Math.round(hz).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");

@@ -15,6 +15,8 @@ pub struct Settings {
     pub input: String,
     /// Audio output id that feeds the radio (see `openft_audio::list_outputs`).
     pub output: String,
+    /// Radio control (CAT); model 0 = none.
+    pub rig: crate::rig::RigSettings,
 }
 
 /// Reads settings; a missing or damaged file gives the defaults.
@@ -49,6 +51,11 @@ mod tests {
             grid: "GG66".into(),
             input: "pulseaudio:x".into(),
             output: "pulseaudio:y".into(),
+            rig: crate::rig::RigSettings {
+                model: 3088,
+                port: "/dev/serial/by-id/usb-FTDI".into(),
+                baud: 19200,
+            },
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);

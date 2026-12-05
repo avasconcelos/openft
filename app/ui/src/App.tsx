@@ -1,7 +1,8 @@
 import { countryName } from "./country";
 import { LogView } from "./LogView";
 import { Menu } from "./Menu";
-import { BANDS, dialOf, isToday } from "./bands";
+import { BANDS, bandOf, dialOf, formatHz, isToday } from "./bands";
+import { NO_RIG, RigFields } from "./Rig";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import type { Info } from "./message";
@@ -52,6 +53,8 @@ export function App() {
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
   const [contacts, setContacts] = useState<api.Contact[]>([]);
   const [logOpen, setLogOpen] = useState(false);
+  /** What the radio is tuned to (CAT); null without CAT. */
+  const [radio, setRadio] = useState<api.RigEvent | null>(null);
   const [contactsOpen, setContactsOpen] = useState(() => stored("contacts", "1") === "1");
   const wait73Ref = useRef(wait73);
   wait73Ref.current = wait73;
@@ -60,6 +63,13 @@ export function App() {
   const txSlots = useRef<number[]>([]);
   const onAirRef = useRef<string | null>(null);
   onAirRef.current = onAir;
+  const tuned = radio?.kind === "state" ? radio : null;
+  const onBand = tuned ? bandOf(tuned.freqHz) ?? "" : radioBand;
+  const dialHz = tuned ? tuned.freqHz : dialOf(radioBand);
+  const chooseBand = (b: string) => {
+    if (!settings?.rig?.model) return setRadioBand(b);
+    api.rigSetFreq(dialOf(b)).catch((err) => setTxError(`O rádio não mudou de banda: ${err}`));
+  };
   // a contact ended: stop, and log it when reports went both ways
   const finish = (q: Qso) => {
     api.txHalt();
@@ -68,7 +78,7 @@ export function App() {
     if (!q.dx || !q.rcvd || !settings) return;
     const now = Date.now();
     api.logContact({
-      call: q.dx, grid: q.grid ?? null, band: radioBand, freqHz: dialOf(radioBand) + q.freq, mode: "FT8",
+      call: q.dx, grid: q.grid ?? null, band: onBand, freqHz: dialHz + q.freq, mode: "FT8",
       rstSent: q.report, rstRcvd: q.rcvd, startMs: q.startMs ?? now, endMs: now,
       myCall: settings.callsign, myGrid: settings.grid,
     }).then((c) => setContacts((l) => [...l, c])).catch((err) => setTxError(`Não consegui salvar o contato no log: ${err}`));
@@ -101,6 +111,7 @@ export function App() {
         else setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
       }),
       api.onClock(setClock),
+      api.onRig(setRadio),
       api.onTx((e) => {
         if (e.kind === "onAir") {
           setOnAir(e.message);
@@ -127,6 +138,7 @@ export function App() {
       setSettings(s);
       if (s.callsign && s.input) await api.startListening(s.input).catch((err) => setLost(String(err)));
       if (s.output) await api.openOutput(s.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(String(err)));
+      if (s.rig?.model) api.rigConnect(s.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
     });
     return () => unlisten.forEach((p) => p.then((f) => f()));
   }, []);
@@ -214,9 +226,14 @@ export function App() {
           <label>Tx <input type="number" min={200} max={3000} value={txHz} onChange={(e) => setTxHz(Number(e.target.value))} /> Hz</label>
           <label><input type="checkbox" checked={holdTx} onChange={(e) => setHoldTx(e.target.checked)} /> Manter Tx</label>
         </div>
-        <select value={radioBand} onChange={(e) => setRadioBand(e.target.value)} aria-label="Banda do rádio" title="Banda em que o rádio está">
-          {BANDS.map(([b]) => <option key={b} value={b}>{b}</option>)}
-        </select>
+        <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radio?.kind === "lost" ? `Rádio sem resposta: ${radio.reason}` : tuned ? `Rádio em ${tuned.mode}` : "Sem CAT: escolha a banda em que o rádio está"}>
+          {tuned && <span className="mono freq">{formatHz(tuned.freqHz)}</span>}
+          {radio?.kind === "lost" && <span className="freq">Rádio sem resposta</span>}
+          <select value={onBand} onChange={(e) => chooseBand(e.target.value)} aria-label="Banda do rádio">
+            {!onBand && <option value="">fora da banda</option>}
+            {BANDS.map(([b]) => <option key={b} value={b}>{b}</option>)}
+          </select>
+        </div>
         <div className="seg" role="group" aria-label="Modo da interface">
           <button aria-pressed={!advanced} onClick={() => setAdvanced(false)}>Simples</button>
           <button aria-pressed={advanced} onClick={() => setAdvanced(true)}>Avançado</button>
@@ -265,13 +282,18 @@ export function App() {
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
       {settings && (editing || !settings.callsign || !settings.input) && (
-        <Setup initial={settings} onCancel={settings.callsign && settings.input ? () => setEditing(false) : undefined} onDone={async (s) => {
+        <Setup initial={settings} onCancel={settings.callsign && settings.input ? () => {
+          setEditing(false);
+          // "Testar" may have connected with other values: go back to the saved ones
+          api.rigConnect(settings.rig ?? NO_RIG).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
+        } : undefined} onDone={async (s) => {
           setEditing(false);
           await api.saveSettings(s);
           setSettings(s);
           setLost(null);
           await api.startListening(s.input).catch((err) => setLost(String(err)));
           if (s.output) await api.openOutput(s.output, power / 100).catch((err) => setTxError(String(err)));
+          api.rigConnect(s.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
         }} />
       )}
     </>
@@ -377,6 +399,7 @@ function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (
   const [input, setInput] = useState(initial.input);
   const [grid, setGrid] = useState(initial.grid);
   const [output, setOutput] = useState(initial.output);
+  const [rig, setRig] = useState(initial.rig ?? NO_RIG);
   const [outputs, setOutputs] = useState<api.Input[] | null>(null);
   const [inputs, setInputs] = useState<api.Input[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -395,7 +418,7 @@ function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await onDone({ callsign: callsign.trim().toUpperCase(), grid: grid.trim().toUpperCase(), input, output });
+      await onDone({ callsign: callsign.trim().toUpperCase(), grid: grid.trim().toUpperCase(), input, output, rig });
     } catch (err) {
       setError(String(err));
     }
@@ -419,6 +442,7 @@ function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (
             {outputs?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
         </label>
+        <RigFields value={rig} onChange={setRig} />
         {error && <span className="err">{error}</span>}
         <div className="acts">
           {onCancel && <button type="button" className="btn plain" onClick={onCancel}>Cancelar</button>}
