@@ -1,4 +1,6 @@
 import { countryName } from "./country";
+import { save } from "@tauri-apps/plugin-dialog";
+import { BANDS, dialOf, isToday } from "./bands";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import type { Info } from "./message";
@@ -46,6 +48,9 @@ export function App() {
   const [mineSince, setMineSince] = useState(0);
   const [policy, setPolicy] = useState(() => stored("cq-policy", "strongest") as CqPolicy);
   const [wait73, setWait73] = useState(() => stored("wait-73", "1") === "1");
+  const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
+  const [contacts, setContacts] = useState<api.Contact[]>([]);
+  const [contactsOpen, setContactsOpen] = useState(() => stored("contacts", "1") === "1");
   const wait73Ref = useRef(wait73);
   wait73Ref.current = wait73;
   const qsoRef = useRef<Qso | null>(null);
@@ -53,6 +58,21 @@ export function App() {
   const txSlots = useRef<number[]>([]);
   const onAirRef = useRef<string | null>(null);
   onAirRef.current = onAir;
+  // a contact ended: stop, and log it when reports went both ways
+  const finish = (q: Qso) => {
+    api.txHalt();
+    setLastDone(q.dx);
+    setQso(null);
+    if (!q.dx || !q.rcvd || !settings) return;
+    const now = Date.now();
+    api.logContact({
+      call: q.dx, grid: q.grid ?? null, band: radioBand, freqHz: dialOf(radioBand) + q.freq, mode: "FT8",
+      rstSent: q.report, rstRcvd: q.rcvd, startMs: q.startMs ?? now, endMs: now,
+      myCall: settings.callsign, myGrid: settings.grid,
+    }).then((c) => setContacts((l) => [...l, c])).catch((err) => setTxError(`Não consegui salvar o contato no log: ${err}`));
+  };
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
   const drawLine = useRef<((binHz: number, bins: number[]) => void) | null>(null);
 
   useEffect(() => {
@@ -60,13 +80,14 @@ export function App() {
     localStorage.setItem("openft-theme", theme);
   }, [theme]);
   useEffect(() => {
-    for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["drawer-out", outOpen], ["hold-tx", holdTx], ["wait-73", wait73]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
+    for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["drawer-out", outOpen], ["hold-tx", holdTx], ["wait-73", wait73], ["contacts", contactsOpen]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
     localStorage.setItem("openft-wf-colors", colors);
     localStorage.setItem("openft-power", String(power));
     localStorage.setItem("openft-cq-policy", policy);
     localStorage.setItem("openft-rx", String(rxHz));
     localStorage.setItem("openft-tx", String(txHz));
-  }, [advanced, drawer, outOpen, holdTx, rxHz, txHz, colors, power, policy, wait73]);
+    localStorage.setItem("openft-band", radioBand);
+  }, [advanced, drawer, outOpen, holdTx, rxHz, txHz, colors, power, policy, wait73, radioBand, contactsOpen]);
 
   useEffect(() => {
     const unlisten = [
@@ -86,11 +107,8 @@ export function App() {
         } else if (e.kind === "off") {
           const q = qsoRef.current;
           const after = q && onAirRef.current ? sent(q, onAirRef.current, wait73Ref.current) : null;
-          if (after?.done) {
-            api.txHalt();
-            setLastDone(after.dx);
-            setQso(null);
-          } else if (after?.step === "wait73") {
+          if (after?.done) finishRef.current(after);
+          else if (after?.step === "wait73") {
             api.txHalt(); // RR73 went out: listen for their 73
             setQso(after);
           }
@@ -102,6 +120,7 @@ export function App() {
         }
       }),
     ];
+    api.getLog().then(setContacts).catch(() => {});
     api.getSettings().then(async (s) => {
       setSettings(s);
       if (s.callsign && s.input) await api.startListening(s.input).catch((err) => setLost(String(err)));
@@ -131,14 +150,11 @@ export function App() {
     // someone answered our CQ: take them up if the policy says so (same frequency and period)
     const picked = pickAnswer(q, heard, me, policy);
     const answered = picked ? replyTo(picked, me) : null;
-    const next = answered && !answered.done ? { ...answered, freq: q.freq, even: q.even } : advance(q, heard, me);
+    const next = answered && !answered.done ? { ...answered, freq: q.freq, even: q.even, startMs: Date.now() } : advance(q, heard, me);
     if (next === q) return;
     setQso(next);
-    if (next.done) {
-      api.txHalt();
-      setLastDone(next.dx);
-      setQso(null);
-    } else if (next.step !== "wait73") api.txUpdate(message(next, me));
+    if (next.done) finishRef.current(next);
+    else if (next.step !== "wait73") api.txUpdate(message(next, me));
   }, [history, me, policy]);
 
   const txBlocked =
@@ -150,7 +166,7 @@ export function App() {
     if (txBlocked) return setTxError(txBlocked);
     setTxError(null);
     setLastDone(null);
-    setQso(q);
+    setQso({ ...q, startMs: q.startMs ?? Date.now() });
     api.txStart(message(q, me), q.freq, q.even).catch((err) => {
       setTxError(String(err));
       setQso(null);
@@ -196,6 +212,9 @@ export function App() {
           <label>Tx <input type="number" min={200} max={3000} value={txHz} onChange={(e) => setTxHz(Number(e.target.value))} /> Hz</label>
           <label><input type="checkbox" checked={holdTx} onChange={(e) => setHoldTx(e.target.checked)} /> Manter Tx</label>
         </div>
+        <select value={radioBand} onChange={(e) => setRadioBand(e.target.value)} aria-label="Banda do rádio" title="Banda em que o rádio está">
+          {BANDS.map(([b]) => <option key={b} value={b}>{b}</option>)}
+        </select>
         <div className="seg" role="group" aria-label="Modo da interface">
           <button aria-pressed={!advanced} onClick={() => setAdvanced(false)}>Simples</button>
           <button aria-pressed={advanced} onClick={() => setAdvanced(true)}>Avançado</button>
@@ -229,6 +248,7 @@ export function App() {
             <button className="ghost" onClick={() => setMineSince(Date.now())}>Limpar</button>
           </header>
           <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty="Clique no waterfall ou numa estação para escolher onde escutar." />
+          <Contacts list={contacts.filter((c) => isToday(c.startMs))} total={contacts.length} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onError={setTxError} />
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} power={power} onPower={(v) => {
           setPower(v);
@@ -282,6 +302,40 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
           ))}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Today's contacts, under "Your frequency". */
+function Contacts({ list, total, open, onToggle, onError }: { list: api.Contact[]; total: number; open: boolean; onToggle: () => void; onError: (e: string) => void }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const exportAdif = async () => {
+    const path = await save({ defaultPath: "openft.adi", filters: [{ name: "ADIF", extensions: ["adi"] }] });
+    if (!path) return;
+    api.exportLog(path).then((n) => setSaved(`${n} contatos salvos`)).catch((err) => onError(String(err)));
+  };
+  const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+  return (
+    <div className="contacts">
+      <header>
+        <button className="fold" aria-expanded={open} onClick={onToggle}>Contatos de hoje <span className="count">{list.length}</span></button>
+        {saved && <span className="saved">{saved}</span>}
+        <button className="ghost" disabled={total === 0} onClick={exportAdif} title="Salva o log inteiro num arquivo ADIF, que qualquer logger importa">Exportar ADIF</button>
+      </header>
+      {open && (
+        <div className="list">
+          {list.length === 0 && <div className="none">Os contatos feitos aparecem aqui.</div>}
+          {[...list].reverse().map((c) => (
+            <div key={c.startMs + c.call} className="contact">
+              <span className="mono time">{hhmm(c.endMs)}</span>
+              {c.flag ? <span className={`flag fi fi-${c.flag}`} title={c.country ?? ""} /> : <span />}
+              <span className="call">{c.call}<span className="where">{[c.country && countryName(c.country, c.flag), c.grid].filter(Boolean).join(" · ")}</span></span>
+              <span className="mono rst" title="Sinal enviado / recebido">{c.rstSent} / {c.rstRcvd}</span>
+              <span className="mono band">{c.band}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
