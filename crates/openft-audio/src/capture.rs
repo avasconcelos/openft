@@ -211,25 +211,64 @@ fn supervise(
 
 /// Resamples incoming audio, timestamps it and forwards it as blocks.
 fn make_sink(tx: Sender<AudioEvent>, last_data: Arc<AtomicU64>) -> Sink {
-    let mut state: Option<(u32, u16, Resampler)> = None;
+    let mut state: Option<(u32, u16, Resampler, Timeline)> = None;
     Box::new(move |data, rate, channels, ago| {
         let arrived = now_utc();
         last_data.store(now_ms(), Ordering::Relaxed);
-        if state.as_ref().map(|(r, c, _)| (*r, *c)) != Some((rate, channels)) {
-            state = Some((rate, channels, Resampler::new(rate, channels)));
+        if state.as_ref().map(|(r, c, ..)| (*r, *c)) != Some((rate, channels)) {
+            state = Some((
+                rate,
+                channels,
+                Resampler::new(rate, channels),
+                Timeline::default(),
+            ));
         }
-        let resampler = &mut state.as_mut().expect("set above").2;
+        let (_, _, resampler, timeline) = state.as_mut().expect("set above");
         let first_in = arrived - ago;
         let samples = resampler.process(data);
         if samples.is_empty() {
             return;
         }
+        let t = timeline.place(first_in - resampler.delay_s(), samples.len());
         let _ = tx.send(AudioEvent::Block {
-            first_sample_time: UtcInstant(first_in - resampler.delay_s()),
+            first_sample_time: UtcInstant(t),
             level_db: level_db(&samples),
             samples,
         });
     })
+}
+
+/// Turns noisy per-block capture times into a continuous sample clock.
+///
+/// Each block's own capture time jitters by a few ms. Placing blocks by it
+/// leaves tiny gaps and overlaps that break the phase of FT8 tones, so blocks
+/// are placed back to back and the clock only follows the measured times
+/// slowly (or jumps after a real gap, like a dropped buffer).
+#[derive(Default)]
+struct Timeline {
+    origin: Option<f64>,
+    count: u64,
+}
+
+impl Timeline {
+    /// A measured time this far off the running clock means audio was lost.
+    const RESYNC_S: f64 = 0.1;
+    /// Share of each block's error the clock corrects.
+    const TRACK: f64 = 0.001;
+
+    /// Time of the first of `n` new 12 kHz samples measured at `measured`.
+    fn place(&mut self, measured: f64, n: usize) -> f64 {
+        let rate = f64::from(openft_core::SLOT_SAMPLE_RATE);
+        let estimate = measured - self.count as f64 / rate;
+        let origin = match self.origin {
+            Some(o) if (estimate - o).abs() < Self::RESYNC_S => o + (estimate - o) * Self::TRACK,
+            _ => estimate,
+        };
+        self.origin = Some(origin);
+        let t = origin + self.count as f64 / rate;
+        self.count += n as u64;
+        t
+    }
 }
 
 fn now_ms() -> u64 {
@@ -336,6 +375,30 @@ mod tests {
         // captured ~0.1 s before it was delivered, minus the filter delay
         assert!(t < before && t > before - 0.5, "t {t} vs {before}");
         assert!(db > 60.0, "level {db}");
+    }
+
+    #[test]
+    fn timeline_keeps_blocks_back_to_back() {
+        let mut tl = Timeline::default();
+        let t0 = 1_765_000_000.0;
+        let jitter = [0.004, -0.003, 0.005, -0.005, 0.0, 0.002];
+        let mut prev = tl.place(t0, 600);
+        for (i, j) in jitter.iter().cycle().take(200).enumerate() {
+            let measured = t0 + (i + 1) as f64 * 0.05 + j;
+            let t = tl.place(measured, 600);
+            // next block starts exactly where the previous one ended (< 1/10 sample)
+            assert!(
+                (t - prev - 0.05).abs() < 1.0 / 120_000.0,
+                "block {i}: {}",
+                t - prev
+            );
+            prev = t;
+        }
+        // 10 s in, the clock still matches the measured times on average
+        assert!((prev - (t0 + 200.0 * 0.05)).abs() < 0.005);
+        // a real gap (lost buffer) makes it jump
+        let after_gap = tl.place(t0 + 20.0, 600);
+        assert!((after_gap - (t0 + 20.0)).abs() < 1e-6);
     }
 
     #[test]
