@@ -48,29 +48,23 @@ struct InputOut {
 struct ClockOut {
     /// None when the clock could not be checked.
     ok: Option<bool>,
-    text: String,
+    /// Seconds the computer clock is off (positive = behind).
+    offset_s: Option<f64>,
 }
 
 fn clock_out(status: &ClockStatus) -> ClockOut {
     match status {
-        ClockStatus::Good { .. } => ClockOut {
+        ClockStatus::Good { offset_s } => ClockOut {
             ok: Some(true),
-            text: "Relógio certo".into(),
+            offset_s: Some(*offset_s),
         },
-        ClockStatus::Off { offset_s } => {
-            let dir = if *offset_s > 0.0 {
-                "atrasado"
-            } else {
-                "adiantado"
-            };
-            ClockOut {
-                ok: Some(false),
-                text: format!("Relógio {dir} {:.1} s", offset_s.abs()),
-            }
-        }
+        ClockStatus::Off { offset_s } => ClockOut {
+            ok: Some(false),
+            offset_s: Some(*offset_s),
+        },
         ClockStatus::Unknown(_) => ClockOut {
             ok: None,
-            text: "Relógio não conferido".into(),
+            offset_s: None,
         },
     }
 }
@@ -123,6 +117,13 @@ fn open_output(
     });
     let tx = tx::Tx::new(playback.clone(), emit);
     *slot = Some(Transmitter { playback, tx });
+    Ok(())
+}
+
+/// Closes the output to the radio (a radio without TX audio). Stops any transmission.
+#[tauri::command]
+fn close_output(state: State<AppState>) -> Result<(), String> {
+    *state.transmitter.lock().map_err(|e| e.to_string())? = None;
     Ok(())
 }
 
@@ -333,6 +334,7 @@ fn main() {
             save_settings,
             start_listening,
             open_output,
+            close_output,
             tx_start,
             tx_update,
             tx_halt,

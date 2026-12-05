@@ -141,14 +141,14 @@ export function sent(q: Qso, msg: string, wait73 = true): Qso {
 }
 
 /** Name of the step shown in the footer. */
-export function stepLabel(q: Qso): "CQ" | "Sinal" | "Confirmar" | "Despedir" | "73" {
+export function stepLabel(q: Qso): "cq" | "report" | "confirm" | "bye" | "73" {
   switch (q.step) {
     case "cq":
-    case "grid": return "CQ";
-    case "report": return "Sinal";
-    case "rreport": return "Confirmar";
+    case "grid": return "cq";
+    case "report": return "report";
+    case "rreport": return "confirm";
     case "wait73": return "73";
-    default: return "Despedir";
+    default: return "bye";
   }
 }
 

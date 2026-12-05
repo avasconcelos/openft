@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 /** What a decoded FT8 message means, in words a person understands. */
 export type Kind = "cq" | "me" | "reply" | "report" | "bye" | "other";
 
@@ -5,9 +7,15 @@ export interface Info {
   kind: Kind;
   /** The station that sent the message. */
   call: string | null;
-  /** Short label shown on the tag. */
-  text: string;
+  /** Who it is addressed to (for CQ: its target, e.g. "DX"). */
+  to: string | null;
   grid: string | null;
+}
+
+/** Short label shown on the tag, in the current language. */
+export function describe(i: Info): string {
+  if (i.kind === "cq") return i.to === "DX" ? t("kind.cqDx") : i.to ? t("kind.cqTo", { to: i.to }) : t("kind.cq");
+  return t(`kind.${i.kind}`, { to: i.to ?? "" });
 }
 
 const CALL = /^(<[^>]+>|[A-Z0-9]{1,4}\/)?[A-Z0-9]{0,3}[0-9][A-Z0-9]*[A-Z](\/[A-Z0-9]+)?>?$/;
@@ -25,16 +33,15 @@ export function parse(message: string, myCall: string): Info {
   if (t[0] === "CQ") {
     const target = t.length >= 4 || (t.length === 3 && !grid && isCall(t[2])) ? t[1] : null;
     const call = (target ? t[2] : t[1]) ?? null;
-    const text = target === "DX" ? "Chamando CQ (só DX)" : target ? `Chamando CQ (${target})` : "Chamando CQ";
-    return { kind: "cq", call, text, grid };
+    return { kind: "cq", call, to: target, grid };
   }
   if (!isCall(t[0]) || !isCall(t[1])) {
-    return { kind: "other", call: null, text: "Mensagem livre", grid: null };
+    return { kind: "other", call: null, to: null, grid: null };
   }
   const [to, from] = t;
   const extra = t[2] ?? "";
-  if (me && to === me) return { kind: "me", call: from, text: "Chamou você", grid };
-  if (extra === "RR73" || extra === "RRR" || extra === "73") return { kind: "bye", call: from, text: `Encerrando com ${to}`, grid: null };
-  if (REPORT.test(extra)) return { kind: "report", call: from, text: `Em contato com ${to}`, grid: null };
-  return { kind: "reply", call: from, text: `Respondendo ${to}`, grid };
+  if (me && to === me) return { kind: "me", call: from, to, grid };
+  if (extra === "RR73" || extra === "RRR" || extra === "73") return { kind: "bye", call: from, to, grid: null };
+  if (REPORT.test(extra)) return { kind: "report", call: from, to, grid: null };
+  return { kind: "reply", call: from, to, grid };
 }
