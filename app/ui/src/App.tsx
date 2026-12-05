@@ -220,6 +220,7 @@ export function App() {
       <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir} lastDone={lastDone}
         warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} />
 
+      <TipLayer />
       {settings && (editing || !settings.callsign || !settings.input) && (
         <Setup initial={settings} onCancel={settings.callsign && settings.input ? () => setEditing(false) : undefined} onDone={async (s) => {
           setEditing(false);
@@ -268,10 +269,10 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
         <div key={s.startMs + s.label}>
           <div className="slot-sep mono">{s.label.replace(/(\d\d)(\d\d)(\d\d)/, "$1:$2:$3")}</div>
           {s.rows.map((r, i) => (
-            <div key={i} className="row" aria-selected={!!r.info.call && r.info.call === selected} onClick={() => onPick(r)} onDoubleClick={() => onReply(r)} title="Clique duas vezes para responder">
+            <div key={i} className="row" aria-selected={!!r.info.call && r.info.call === selected} onClick={() => onPick(r)} onDoubleClick={() => onReply(r)}>
               <span />
               <span className="call">{r.info.call ?? "—"}<span className="where">{r.info.grid ?? ""}</span></span>
-              <span><span className={`tag k-${r.info.kind === "other" ? "qso" : r.info.kind}`}>{r.info.text}</span><span className="raw mono">{r.message}</span></span>
+              <span><span className={`tag k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info.explain)} onMouseLeave={hideTip}>{r.info.text}</span><span className="raw mono">{r.message}</span></span>
               <Bars snr={r.snr} />
               <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>
             </div>
@@ -371,6 +372,31 @@ function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (
           <button className="btn go" disabled={!callsign.trim() || !input}>{onCancel ? "Salvar" : "Começar a ouvir"}</button>
         </div>
       </form>
+    </div>
+  );
+}
+
+type Tip = { text: string; x: number; y: number } | null;
+let setTipGlobal: (t: Tip) => void = () => {};
+
+function showTip(e: React.MouseEvent, text: string) {
+  const r = e.currentTarget.getBoundingClientRect();
+  setTipGlobal({ text, x: r.left, y: r.bottom + 6 });
+}
+function hideTip() {
+  setTipGlobal(null);
+}
+
+/** One tooltip for the whole window, in the theme's colours. */
+export function TipLayer() {
+  const [tip, setTip] = useState<Tip>(null);
+  setTipGlobal = setTip;
+  if (!tip) return null;
+  const x = Math.min(tip.x, window.innerWidth - 340);
+  const below = tip.y + 80 < window.innerHeight;
+  return (
+    <div className="tip" role="tooltip" style={below ? { left: x, top: tip.y } : { left: x, bottom: window.innerHeight - tip.y + 30 }}>
+      {tip.text}
     </div>
   );
 }
