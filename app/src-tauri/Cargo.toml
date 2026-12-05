@@ -1,0 +1,23 @@
+[package]
+name = "openft-app"
+description = "openft desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "openft"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+openft-core.workspace = true
+openft-decoder-ft8lib.workspace = true
+openft-audio.workspace = true
+openft-clock.workspace = true
+tauri.workspace = true
+serde.workspace = true
+serde_json.workspace = true

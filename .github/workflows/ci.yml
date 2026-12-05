@@ -19,9 +19,19 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      # cpal needs the ALSA headers on Linux.
+      # cpal needs the ALSA headers on Linux; the Tauri app needs WebKitGTK.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+          libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      # the app embeds the built UI, so build it before compiling Rust
+      - run: npm ci && npm run build && npm test
+        working-directory: app/ui
       # ft8_lib uses C variable-length arrays, which MSVC's cl.exe rejects.
       - if: runner.os == 'Windows'
         run: echo "CC=clang-cl" >> $env:GITHUB_ENV

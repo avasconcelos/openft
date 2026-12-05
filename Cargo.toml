@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/*", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,10 @@ openft-decoder-ft8lib = { path = "crates/openft-decoder-ft8lib" }
 openft-audio = { path = "crates/openft-audio" }
 openft-clock = { path = "crates/openft-clock" }
 ctrlc = "3"
+tauri = "2"
+tauri-build = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 hound = "3.5"
 thiserror = "2"
 clap = { version = "4", features = ["derive"] }
@@ -21,3 +25,14 @@ cc = "1"
 tempfile = "3"
 realfft = "3.5"
 cpal = { version = "0.18", features = ["pulseaudio"] }
+
+# Audio runs in real time: keep the signal path optimized even in debug builds,
+# or the dev app drops samples and decodes nothing.
+[profile.dev.package.openft-audio]
+opt-level = 3
+[profile.dev.package.openft-core]
+opt-level = 3
+[profile.dev.package.openft-decoder-ft8lib]
+opt-level = 3
+[profile.dev.package."*"]
+opt-level = 2

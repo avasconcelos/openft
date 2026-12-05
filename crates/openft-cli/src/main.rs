@@ -57,6 +57,9 @@ enum Command {
         /// Mode: ft8 or ft4.
         #[arg(long, default_value = "ft8")]
         mode: Mode,
+        /// Also save each slot as YYMMDD_HHMMSS.wav (12 kHz) in this folder.
+        #[arg(long)]
+        save: Option<PathBuf>,
     },
     /// Decode every WAV that has a reference .txt next to it and score the result.
     Bench {
@@ -73,7 +76,7 @@ fn main() -> ExitCode {
         Command::Decode { mode, files } => decode_files(mode, &files),
         Command::Bench { mode, dir } => bench_dir(mode, &dir),
         Command::Devices { all } => listen::devices(all),
-        Command::Listen { input, mode } => listen::listen(&input, mode),
+        Command::Listen { input, mode, save } => listen::listen(&input, mode, save),
         Command::Encode {
             mode,
             freq,

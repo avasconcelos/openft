@@ -1,2 +1,5 @@
 /target
 /recordings
+node_modules/
+/app/ui/dist
+/app/src-tauri/gen

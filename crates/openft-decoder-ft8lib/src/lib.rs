@@ -68,7 +68,15 @@ impl Decoder for Ft8LibDecoder {
         if n < 0 {
             return Err(DecodeError::Backend(format!("ft8_lib returned {n}")));
         }
-        Ok(out[..n as usize].iter().map(to_decode).collect())
+        // ft8_lib's own SNR is a rough score; report on the WSJT-X scale instead
+        Ok(out[..n as usize]
+            .iter()
+            .map(to_decode)
+            .map(|mut d| {
+                d.snr_db = openft_core::snr_db(mode, samples, sample_rate, d.freq_hz, d.dt_s);
+                d
+            })
+            .collect())
     }
 }
 
