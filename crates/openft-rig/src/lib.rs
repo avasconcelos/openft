@@ -157,7 +157,13 @@ impl Rig {
             .to_socket_addrs()?
             .next()
             .ok_or_else(|| RigError::NoAnswer(format!("endereço inválido: {addr}")))?;
-        let writer = TcpStream::connect_timeout(&sock, ANSWER_TIMEOUT)?;
+        let writer = TcpStream::connect_timeout(&sock, ANSWER_TIMEOUT).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::ConnectionRefused {
+                RigError::NoAnswer(format!("nenhum rigctld rodando em {addr}"))
+            } else {
+                RigError::Io(e)
+            }
+        })?;
         writer.set_read_timeout(Some(ANSWER_TIMEOUT))?;
         writer.set_nodelay(true)?;
         Ok(Rig {
@@ -297,6 +303,20 @@ mod tests {
             }
         );
         assert_eq!(m[2].name, "FT-991");
+    }
+
+    #[test]
+    fn nothing_listening_says_so() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let err = Rig::connect(&format!("127.0.0.1:{port}")).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            format!("o rádio não respondeu: nenhum rigctld rodando em 127.0.0.1:{port}")
+        );
     }
 
     #[test]

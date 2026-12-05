@@ -40,11 +40,11 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
       <label>Modelo
         <select value={value.model} onChange={(e) => set({ model: Number(e.target.value), port: Number(e.target.value) === 2 ? "localhost:4532" : (value.port || ports[0]?.path || "") })}>
           <option value={0}>Sem CAT (escolho a banda na mão)</option>
-          <option value={2}>rigctld já rodando (rede)</option>
           {models === null && <option disabled>Procurando…</option>}
           {makers.map(([maker, list]) => (
             <optgroup key={maker} label={maker}>{list.map((m) => <option key={m.id} value={m.id}>{maker} {m.name}</option>)}</optgroup>
           ))}
+          <optgroup label="Avançado"><option value={2}>Outro programa já abriu o rigctld (rede)</option></optgroup>
         </select>
       </label>
       {value.model > 0 && (
