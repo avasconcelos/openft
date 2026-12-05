@@ -5,7 +5,7 @@ import { countryName } from "./country";
 import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
-import { Menu } from "./Menu";
+import { Menu, type Item } from "./Menu";
 import { describe, type Info } from "./message";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
@@ -262,19 +262,17 @@ export function App() {
         <div className="side">
         <div className="brand">open<span>ft</span></div>
         {settings && settings.radios.length > 0 && (
-          <select className="radiopick" value={settings.active} onChange={(e) => switchRadio(e.target.value)} aria-label={t("radio.pick")} title={t("radio.pick")}>
-            {settings.radios.map((r, i) => <option key={r.id} value={r.id}>{radioName(r, i)}</option>)}
-            <option value="manage">{t("radio.manage")}</option>
-          </select>
+          <Menu align="left" className="pick" title={t("radio.pick")}
+            label={<>{radioName(active ?? settings.radios[0], Math.max(0, settings.radios.indexOf(active ?? settings.radios[0])))}<span className="chev" aria-hidden>▾</span></>}
+            items={[...settings.radios.map((r, i): Item => [radioName(r, i), () => switchRadio(r.id), r.id === settings.active]), "-", [t("radio.manage"), () => switchRadio("manage")]]} />
         )}
         </div>
         <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
           {tuned && <span className="mono freq">{formatHz(tuned.freqHz)}</span>}
           {radio?.kind === "lost" && <span className="freq">{t("radio.lost")}</span>}
-          <select value={onBand} onChange={(e) => chooseBand(e.target.value)} aria-label={t("radio.band")}>
-            {!onBand && <option value="">{t("radio.offBand")}</option>}
-            {BANDS.map(([b]) => <option key={b} value={b}>{b}</option>)}
-          </select>
+          <Menu align="center" className="pick band" title={t("radio.band")}
+            label={<>{onBand || t("radio.offBand")}<span className="chev" aria-hidden>▾</span></>}
+            items={BANDS.map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand])} />
         </div>
         <div className="side end">
         {advanced && (
