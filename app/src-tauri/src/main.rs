@@ -187,6 +187,32 @@ fn get_log(app: AppHandle) -> Result<Vec<log::Contact>, String> {
     log::read(&log_path(&app)?).map_err(|e| e.to_string())
 }
 
+/// Replaces the whole log (after an edit or delete); returns it as saved.
+#[tauri::command]
+fn save_log(app: AppHandle, contacts: Vec<log::Contact>) -> Result<Vec<log::Contact>, String> {
+    let contacts: Vec<_> = contacts.into_iter().map(log::with_country).collect();
+    log::write_all(&log_path(&app)?, &contacts).map_err(|e| e.to_string())?;
+    Ok(contacts)
+}
+
+#[derive(Serialize)]
+struct Imported {
+    added: usize,
+    skipped: usize,
+}
+
+/// Adds the contacts of the ADIF file at `path` that are not logged yet.
+#[tauri::command]
+fn import_log(app: AppHandle, path: PathBuf) -> Result<Imported, String> {
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&bytes);
+    let (added, skipped) = log::import(&log_path(&app)?, &text).map_err(|e| e.to_string())?;
+    if added + skipped == 0 {
+        return Err("Não achei contatos nesse arquivo. Ele é um ADIF (.adi)?".into());
+    }
+    Ok(Imported { added, skipped })
+}
+
 /// Copies the log to `path` (chosen by the user).
 #[tauri::command]
 fn export_log(app: AppHandle, path: PathBuf) -> Result<usize, String> {
@@ -243,7 +269,9 @@ fn main() {
             tx_gain,
             log_contact,
             get_log,
-            export_log
+            export_log,
+            save_log,
+            import_log
         ])
         .run(tauri::generate_context!())
         .expect("error while running openft");
