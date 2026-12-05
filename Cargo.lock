@@ -239,6 +239,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "openft-clock"
+version = "0.1.0"
+
+[[package]]
 name = "openft-core"
 version = "0.1.0"
 dependencies = [
