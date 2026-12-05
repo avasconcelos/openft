@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { addSlot, visible, type Filter, type Row, type Slot } from "./history";
 import { Waterfall } from "./Waterfall";
+import { PALETTES } from "./waterfall";
 
 const THEMES: [string, string][] = [
   ["darcula", "Darcula"], ["onedark", "One Dark (Atom)"], ["dracula", "Dracula"], ["monokai", "Monokai"],
@@ -17,6 +18,7 @@ const stored = (key: string, fallback: string) => localStorage.getItem(`openft-$
 export function App() {
   const [settings, setSettings] = useState<api.Settings | null>(null);
   const [theme, setTheme] = useState(() => stored("theme", "darcula"));
+  const [colors, setColors] = useState(() => stored("wf-colors", "classic"));
   const [advanced, setAdvanced] = useState(() => stored("advanced", "0") === "1");
   const [drawer, setDrawer] = useState(() => stored("drawer-in", "1") === "1");
   const [level, setLevel] = useState<number | null>(null);
@@ -37,9 +39,10 @@ export function App() {
   }, [theme]);
   useEffect(() => {
     for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["hold-tx", holdTx]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
+    localStorage.setItem("openft-wf-colors", colors);
     localStorage.setItem("openft-rx", String(rxHz));
     localStorage.setItem("openft-tx", String(txHz));
-  }, [advanced, drawer, holdTx, rxHz, txHz]);
+  }, [advanced, drawer, holdTx, rxHz, txHz, colors]);
 
   useEffect(() => {
     const unlisten = [
@@ -96,13 +99,16 @@ export function App() {
           <button aria-pressed={!advanced} onClick={() => setAdvanced(false)}>Simples</button>
           <button aria-pressed={advanced} onClick={() => setAdvanced(true)}>Avançado</button>
         </div>
+        <select value={colors} onChange={(e) => setColors(e.target.value)} aria-label="Cores do waterfall" title="Cores do waterfall">
+          {PALETTES.map((p) => <option key={p.id} value={p.id}>Waterfall: {p.name}</option>)}
+        </select>
         <select value={theme} onChange={(e) => setTheme(e.target.value)} aria-label="Tema">
           {THEMES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
         <button className="ghost" onClick={() => setEditing(true)}>{myCall || "Configurar"}</button>
       </header>
 
-      <Waterfall subscribe={subscribe} theme={theme} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />
+      <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
         <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} />

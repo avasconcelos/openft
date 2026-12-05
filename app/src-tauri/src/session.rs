@@ -12,8 +12,8 @@ use openft_core::{
 use openft_decoder_ft8lib::Ft8LibDecoder;
 use serde::Serialize;
 
-/// FFT size for the waterfall: 5.9 Hz per bin at 12 kHz.
-pub const FFT_SIZE: usize = 2048;
+/// FFT size for the waterfall: 2.9 Hz per bin at 12 kHz, like WSJT-X.
+pub const FFT_SIZE: usize = 4096;
 /// Waterfall lines per second.
 pub const LINES_PER_SECOND: usize = 8;
 
