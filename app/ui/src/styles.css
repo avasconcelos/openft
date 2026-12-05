@@ -82,6 +82,7 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 @keyframes arrive { from { background:color-mix(in srgb, var(--accent) 22%, transparent); } }
 .flag { font-size:16px; line-height:1; }
 .call { font:600 14px "JetBrains Mono", monospace; }
+.flag { width:20px; height:15px; border-radius:2px; box-shadow:0 0 0 1px var(--line); }
 .where { color:var(--muted); font-size:11px; display:block; font-family:"Atkinson Hyperlegible", sans-serif; font-weight:400; }
 .tag { display:inline-block; font-size:12px; padding:0 7px; border-radius:5px; margin-right:6px; }
 .tag.k-cq { color:var(--cq); background:color-mix(in srgb, var(--cq) 15%, transparent); }
