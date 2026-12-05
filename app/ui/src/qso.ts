@@ -6,7 +6,10 @@
  */
 import { isCall } from "./message";
 
-export type Step = "cq" | "grid" | "report" | "rreport" | "rr73" | "73";
+export type Step = "cq" | "grid" | "report" | "rreport" | "rr73" | "73" | "wait73";
+
+/** Slots to wait for their 73 after our RR73 (one minute). */
+export const WAIT_73_SLOTS = 4;
 
 export interface Qso {
   step: Step;
@@ -19,6 +22,8 @@ export interface Qso {
   /** Audio frequency we transmit on, Hz. */
   freq: number;
   done: boolean;
+  /** Slots already waited for their 73. */
+  waited?: number;
 }
 
 export interface Me {
@@ -58,6 +63,7 @@ export function message(q: Qso, me: Me): string {
     case "rreport": return `${head} R${q.report}`;
     case "rr73": return `${head} RR73`;
     case "73": return `${head} 73`;
+    case "wait73": return "";
   }
 }
 
@@ -92,6 +98,11 @@ export function replyTo(h: Heard, me: Me): Qso | null {
 /** New decodes arrived: move on if the other station answered us. */
 export function advance(q: Qso, heard: Heard[], me: Me): Qso {
   if (q.done || !q.dx) return q;
+  if (q.step === "wait73") {
+    const got73 = heard.some((h) => h.message.trim() === `${me.call} ${q.dx} 73`);
+    const waited = (q.waited ?? 0) + 1;
+    return got73 || waited >= WAIT_73_SLOTS ? { ...q, done: true } : { ...q, waited };
+  }
   for (const h of heard) {
     const t = h.message.trim().split(/\s+/);
     if (t[0] !== me.call || t[1] !== q.dx) continue;
@@ -106,19 +117,22 @@ export function advance(q: Qso, heard: Heard[], me: Me): Qso {
   return q;
 }
 
-/** A transmission ended: RR73 or 73 close the contact. */
+/** A transmission ended: after RR73 we wait for their 73; our 73 closes the contact. */
 export function sent(q: Qso, msg: string): Qso {
   const last = msg.trim().split(/\s+/).at(-1);
-  return q.dx && (last === "RR73" || last === "73") ? { ...q, done: true } : q;
+  if (!q.dx) return q;
+  if (last === "RR73") return { ...q, step: "wait73", waited: 0 };
+  return last === "73" ? { ...q, done: true } : q;
 }
 
 /** Name of the step shown in the footer. */
-export function stepLabel(q: Qso): "CQ" | "Sinal" | "Confirmar" | "Despedir" {
+export function stepLabel(q: Qso): "CQ" | "Sinal" | "Confirmar" | "Despedir" | "73" {
   switch (q.step) {
     case "cq":
     case "grid": return "CQ";
     case "report": return "Sinal";
     case "rreport": return "Confirmar";
+    case "wait73": return "73";
     default: return "Despedir";
   }
 }

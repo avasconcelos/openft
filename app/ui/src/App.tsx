@@ -79,10 +79,14 @@ export function App() {
           setTxLog((l) => [...l, { slotMs: e.slotMs, message: e.message, freq: qsoRef.current?.freq ?? 0 }].slice(-50));
         } else if (e.kind === "off") {
           const q = qsoRef.current;
-          if (q && onAirRef.current && sent(q, onAirRef.current).done) {
+          const after = q && onAirRef.current ? sent(q, onAirRef.current) : null;
+          if (after?.done) {
             api.txHalt();
-            setLastDone(q.dx);
+            setLastDone(after.dx);
             setQso(null);
+          } else if (after?.step === "wait73") {
+            api.txHalt(); // RR73 went out: listen for their 73
+            setQso(after);
           }
           setOnAir(null);
         } else if (e.kind === "halted") {
@@ -128,7 +132,7 @@ export function App() {
       api.txHalt();
       setLastDone(next.dx);
       setQso(null);
-    } else api.txUpdate(message(next, me));
+    } else if (next.step !== "wait73") api.txUpdate(message(next, me));
   }, [history, me, policy]);
 
   const txBlocked =
