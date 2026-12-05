@@ -259,6 +259,7 @@ export function App() {
   return (
     <>
       <header className="bar">
+        <div className="side">
         <div className="brand">open<span>ft</span></div>
         {settings && settings.radios.length > 0 && (
           <select className="radiopick" value={settings.active} onChange={(e) => switchRadio(e.target.value)} aria-label={t("radio.pick")} title={t("radio.pick")}>
@@ -266,6 +267,7 @@ export function App() {
             <option value="manage">{t("radio.manage")}</option>
           </select>
         )}
+        </div>
         <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
           {tuned && <span className="mono freq">{formatHz(tuned.freqHz)}</span>}
           {radio?.kind === "lost" && <span className="freq">{t("radio.lost")}</span>}
@@ -274,7 +276,7 @@ export function App() {
             {BANDS.map(([b]) => <option key={b} value={b}>{b}</option>)}
           </select>
         </div>
-        <div className="spacer" />
+        <div className="side end">
         {advanced && (
           <div className="tune">
             <label>{t("tune.rx")} <input type="number" min={200} max={3000} value={rxHz} onChange={(e) => pick(Number(e.target.value), false)} /> Hz</label>
@@ -287,6 +289,7 @@ export function App() {
           {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
         </div>
         <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
+        </div>
       </header>
 
       <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />

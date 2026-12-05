@@ -295,3 +295,10 @@ input.vert.tx { accent-color:var(--tx); }
 .settings .rig .row2 .baud { flex:0 0 110px; }
 .settings .rig .ok { color:var(--cq); font-size:13px; }
 .settings .rig .err { font-size:13px; }
+
+/* top bar: radio and band in the middle */
+.bar { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); }
+.bar .side { display:flex; align-items:center; gap:16px; min-width:0; }
+.bar .side.end { justify-content:flex-end; }
+.bar .radio { justify-self:center; }
+.bar .radio select { font-size:15px; font-weight:600; }
