@@ -39,7 +39,7 @@ export function App() {
   const [lastDone, setLastDone] = useState<string | null>(null);
   const [txError, setTxError] = useState<string | null>(null);
   const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
-  const [power, setPower] = useState(() => Number(stored("power", "20")));
+  const [power, setPower] = useState(() => Number(stored("power", "100")));
   const qsoRef = useRef<Qso | null>(null);
   qsoRef.current = qso;
   const onAirRef = useRef<string | null>(null);
@@ -89,7 +89,7 @@ export function App() {
     api.getSettings().then(async (s) => {
       setSettings(s);
       if (s.callsign && s.input) await api.startListening(s.input).catch((err) => setLost(String(err)));
-      if (s.output) await api.openOutput(s.output, Number(stored("power", "20")) / 100).catch((err) => setTxError(String(err)));
+      if (s.output) await api.openOutput(s.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(String(err)));
     });
     return () => unlisten.forEach((p) => p.then((f) => f()));
   }, []);

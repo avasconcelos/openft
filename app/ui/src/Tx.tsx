@@ -72,7 +72,7 @@ export function OutputDrawer({ open, onToggle, power, onPower }: DrawerProps) {
             <input className="vert tx" type="range" min={0} max={100} value={power} onChange={(e) => onPower(Number(e.target.value))} aria-label="Nível do áudio de transmissão" />
           </div>
           <span className="val">{power}%</span>
-          <span className="hint">comece baixo</span>
+          <span className="hint">potência: ajuste no rádio</span>
         </div>
       </div>
     </aside>
