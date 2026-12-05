@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSlot, MAX_SLOTS, visible, withoutOwnTx, type Slot } from "./history";
+import { addSlot, MAX_SLOTS, visible, withoutOwnTx, withSent, type Slot } from "./history";
 
 const slot = (label: string, msgs: [string, number][]): Slot => ({
   label,
@@ -31,5 +31,15 @@ describe("own transmissions", () => {
     const s = (startMs: number): Slot => ({ label: "x", startMs, decodes: [{ snr: 27, dt: 0.1, freq: 1084, message: "CQ PY4KS GH80" }] });
     expect(withoutOwnTx(s(15_000), [15_000, 45_000]).decodes).toEqual([]);
     expect(withoutOwnTx(s(30_000), [15_000, 45_000]).decodes.length).toBe(1);
+  });
+});
+
+describe("withSent", () => {
+  it("interleaves our transmissions with what we heard, by time", () => {
+    const heard = visible([{ label: "000015", startMs: 15_000, decodes: [{ snr: -4, dt: 0.2, freq: 1834, message: "PY4KS PT7PT HI03" }] }], "rx", "PY4KS", 1500);
+    const all = withSent(heard, [{ slotMs: 0, message: "CQ PY4KS GH80", freq: 1500 }, { slotMs: 30_000, message: "PT7PT PY4KS -04", freq: 1500 }], "PY4KS");
+    expect(all.map((s) => s.label)).toEqual(["000000", "000015", "000030"]);
+    expect(all[0].rows[0]).toMatchObject({ tx: true, message: "CQ PY4KS GH80", info: { kind: "cq", call: "PY4KS" } });
+    expect(all[1].rows[0].tx).toBeUndefined();
   });
 });

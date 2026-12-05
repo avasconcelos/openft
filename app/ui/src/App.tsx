@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import type { Info } from "./message";
-import { addSlot, visible, withoutOwnTx, type Filter, type Row, type Slot } from "./history";
+import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { Waterfall } from "./Waterfall";
 import { advance, callCq, isEvenSlot, message, replyTo, sent, type Qso } from "./qso";
 import { OutputDrawer, TxBar } from "./Tx";
@@ -36,7 +36,7 @@ export function App() {
   const [editing, setEditing] = useState(false);
   const [qso, setQso] = useState<Qso | null>(null);
   const [onAir, setOnAir] = useState<string | null>(null);
-  const [txLog, setTxLog] = useState<{ slotMs: number; message: string }[]>([]);
+  const [txLog, setTxLog] = useState<{ slotMs: number; message: string; freq: number }[]>([]);
   const [lastDone, setLastDone] = useState<string | null>(null);
   const [txError, setTxError] = useState<string | null>(null);
   const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
@@ -63,7 +63,8 @@ export function App() {
   useEffect(() => {
     const unlisten = [
       api.onRx((e) => {
-        if (e.kind === "spectrum") drawLine.current?.(e.binHz, e.bins);
+        // the waterfall pauses while we transmit: the receiver only hears us then
+        if (e.kind === "spectrum") { if (!onAirRef.current) drawLine.current?.(e.binHz, e.bins); }
         else if (e.kind === "level") setLevel(e.db);
         else if (e.kind === "audio") setLost(e.lost);
         else setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
@@ -73,7 +74,7 @@ export function App() {
         if (e.kind === "onAir") {
           setOnAir(e.message);
           txSlots.current = [...txSlots.current, e.slotMs].slice(-20);
-          setTxLog((l) => [...l, { slotMs: e.slotMs, message: e.message }].slice(-50));
+          setTxLog((l) => [...l, { slotMs: e.slotMs, message: e.message, freq: qsoRef.current?.freq ?? 0 }].slice(-50));
         } else if (e.kind === "off") {
           const q = qsoRef.current;
           if (q && onAirRef.current && sent(q, onAirRef.current).done) {
@@ -104,7 +105,7 @@ export function App() {
 
   const myCall = settings?.callsign ?? "";
   const band = useMemo(() => visible(history, filter, myCall), [history, filter, myCall]);
-  const mine = useMemo(() => visible(history, "rx", myCall, rxHz).slice(-12), [history, myCall, rxHz]);
+  const mine = useMemo(() => withSent(visible(history, "rx", myCall, rxHz), txLog, myCall).slice(-16), [history, myCall, rxHz, txLog]);
   const markers = useMemo(() => (history.length ? visible(history.slice(-1), "all", myCall)[0]?.rows.filter((r) => r.info.call) ?? [] : []), [history, myCall]);
 
   const me = useMemo(() => ({ call: myCall, grid: settings?.grid ?? "" }), [myCall, settings?.grid]);
@@ -209,7 +210,6 @@ export function App() {
         </section>
         <section className="pane">
           <header><h2>Sua frequência</h2><span className="raw mono">{rxHz} Hz</span></header>
-          <SentList log={txLog} />
           <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty="Clique no waterfall ou numa estação para escolher onde escutar." />
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} power={power} onPower={(v) => {
@@ -236,23 +236,6 @@ export function App() {
   );
 }
 
-/** Our own transmissions, newest last. */
-function SentList({ log }: { log: { slotMs: number; message: string }[] }) {
-  if (!log.length) return null;
-  return (
-    <div className="sent">
-      {log.slice(-4).map((t) => (
-        <div key={t.slotMs + t.message} className="msg tx">
-          <span className="t mono">{new Date(t.slotMs).toISOString().slice(11, 19)}</span>
-          <span className="d">TX</span>
-          <span className="mono">{t.message}</span>
-          <span />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: ReturnType<typeof visible>; selected: string | null; onPick: (r: Row) => void; onReply: (r: Row) => void; empty: string }) {
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -270,12 +253,12 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
         <div key={s.startMs + s.label}>
           <div className="slot-sep mono">{s.label.replace(/(\d\d)(\d\d)(\d\d)/, "$1:$2:$3")}</div>
           {s.rows.map((r, i) => (
-            <div key={i} className="row" aria-selected={!!r.info.call && r.info.call === selected} onClick={() => onPick(r)} onDoubleClick={() => onReply(r)}>
+            <div key={i} className={`row${r.tx ? " sent" : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
               <span />
               <span className="call">{r.info.call ?? "—"}<span className="where">{r.info.grid ?? ""}</span></span>
               <span className={`text mono k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
-              <Bars snr={r.snr} />
-              <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>
+              {r.tx ? <span className="txmark mono">TX</span> : <Bars snr={r.snr} />}
+              {r.tx ? <span className="adv" /> : <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>}
             </div>
           ))}
         </div>
