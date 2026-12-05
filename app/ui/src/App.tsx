@@ -283,11 +283,6 @@ export function App() {
             <label>{t("tune.tx")} <input type="number" min={200} max={3000} value={txHz} onChange={(e) => setTxHz(Number(e.target.value))} /> Hz</label>
           </div>
         )}
-        <div className="status">
-          <Dot state={!clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok"} text={clockText} />
-          <Dot state={lost ? "bad" : level === null ? "wait" : "ok"} text={audioText} />
-          {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
-        </div>
         <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
         </div>
       </header>
@@ -321,7 +316,14 @@ export function App() {
       </main>
 
       <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir} lastDone={lastDone}
-        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} />
+        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx}
+        status={
+          <div className="status">
+            <Dot state={!clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok"} text={clockText} />
+            <Dot state={lost ? "bad" : level === null ? "wait" : "ok"} text={audioText} />
+            {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
+          </div>
+        } />
 
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
@@ -350,8 +352,9 @@ export function App() {
 /** A status light; its text shows on hover, and beside it when something is wrong. */
 function Dot({ state, text }: { state: "ok" | "wait" | "warn" | "bad"; text: string }) {
   return (
-    <span className={`dot ${state}`} title={text} role="status" aria-label={text}>
-      <i />{state === "bad" || state === "warn" ? text : null}
+    <span className={`dot ${state}`} role="status" aria-label={text} tabIndex={0}>
+      <i />{state === "bad" || state === "warn" ? <span className="txt">{text}</span> : null}
+      <span className="pop" aria-hidden>{text}</span>
     </span>
   );
 }
