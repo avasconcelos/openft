@@ -31,6 +31,6 @@ while IFS= read -r -d '' wav; do
         | { grep '~' || true; } | sed 's/[[:space:]]*$//' > "$ref"
     echo "$ref: $(wc -l < "$ref") decodes"
     count=$((count + 1))
-done < <(find "$dir" -type f -iname '*.wav' -print0 | sort -z)
+done < <(find "$(cd "$dir" && pwd)" -type f -iname '*.wav' -print0 | sort -z)
 
 echo "created $count reference file(s)"
