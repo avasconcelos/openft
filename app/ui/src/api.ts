@@ -67,3 +67,6 @@ export const logContact = (contact: Contact) => invoke<Contact>("log_contact", {
 export const getLog = () => invoke<Contact[]>("get_log");
 /** Copies the log to `path`; resolves to the number of contacts. */
 export const exportLog = (path: string) => invoke<number>("export_log", { path });
+/** Replaces the whole log (after an edit or delete); resolves to it as saved. */
+export const saveLog = (contacts: Contact[]) => invoke<Contact[]>("save_log", { contacts });
+export const importLog = (path: string) => invoke<{ added: number; skipped: number }>("import_log", { path });

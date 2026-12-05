@@ -1,5 +1,6 @@
 import { countryName } from "./country";
-import { save } from "@tauri-apps/plugin-dialog";
+import { LogView } from "./LogView";
+import { Menu } from "./Menu";
 import { BANDS, dialOf, isToday } from "./bands";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
@@ -50,6 +51,7 @@ export function App() {
   const [wait73, setWait73] = useState(() => stored("wait-73", "1") === "1");
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
   const [contacts, setContacts] = useState<api.Contact[]>([]);
+  const [logOpen, setLogOpen] = useState(false);
   const [contactsOpen, setContactsOpen] = useState(() => stored("contacts", "1") === "1");
   const wait73Ref = useRef(wait73);
   wait73Ref.current = wait73;
@@ -225,7 +227,7 @@ export function App() {
         <select value={theme} onChange={(e) => setTheme(e.target.value)} aria-label="Tema">
           {THEMES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
-        <button className="ghost" onClick={() => setEditing(true)}>{myCall || "Configurar"}</button>
+        <Menu label={myCall || "Menu"} items={[["Log de contatos", () => setLogOpen(true)], ["Configurações", () => setEditing(true)]]} />
       </header>
 
       <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />
@@ -248,7 +250,7 @@ export function App() {
             <button className="ghost" onClick={() => setMineSince(Date.now())}>Limpar</button>
           </header>
           <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty="Clique no waterfall ou numa estação para escolher onde escutar." />
-          <Contacts list={contacts.filter((c) => isToday(c.startMs))} total={contacts.length} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onError={setTxError} />
+          <Contacts list={contacts.filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} power={power} onPower={(v) => {
           setPower(v);
@@ -261,6 +263,7 @@ export function App() {
         policy={policy} onPolicy={setPolicy} wait73={wait73} onWait73={setWait73} />
 
       <TipLayer />
+      {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
       {settings && (editing || !settings.callsign || !settings.input) && (
         <Setup initial={settings} onCancel={settings.callsign && settings.input ? () => setEditing(false) : undefined} onDone={async (s) => {
           setEditing(false);
@@ -306,26 +309,19 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
   );
 }
 
-/** Today's contacts, under "Your frequency". */
-function Contacts({ list, total, open, onToggle, onError }: { list: api.Contact[]; total: number; open: boolean; onToggle: () => void; onError: (e: string) => void }) {
-  const [saved, setSaved] = useState<string | null>(null);
-  const exportAdif = async () => {
-    const path = await save({ defaultPath: "openft.adi", filters: [{ name: "ADIF", extensions: ["adi"] }] });
-    if (!path) return;
-    api.exportLog(path).then((n) => setSaved(`${n} contatos salvos`)).catch((err) => onError(String(err)));
-  };
+/** Today's last contacts, under "Your frequency". */
+function Contacts({ list, open, onToggle, onLog }: { list: api.Contact[]; open: boolean; onToggle: () => void; onLog: () => void }) {
   const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
   return (
     <div className="contacts">
       <header>
         <button className="fold" aria-expanded={open} onClick={onToggle}>Contatos de hoje <span className="count">{list.length}</span></button>
-        {saved && <span className="saved">{saved}</span>}
-        <button className="ghost" disabled={total === 0} onClick={exportAdif} title="Salva o log inteiro num arquivo ADIF, que qualquer logger importa">Exportar ADIF</button>
+        <button className="ghost" onClick={onLog}>Ver log</button>
       </header>
       {open && (
         <div className="list">
           {list.length === 0 && <div className="none">Os contatos feitos aparecem aqui.</div>}
-          {[...list].reverse().map((c) => (
+          {list.slice(-5).reverse().map((c) => (
             <div key={c.startMs + c.call} className="contact">
               <span className="mono time">{hhmm(c.endMs)}</span>
               {c.flag ? <span className={`flag fi fi-${c.flag}`} title={c.country ?? ""} /> : <span />}

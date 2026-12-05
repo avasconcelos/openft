@@ -30,7 +30,28 @@ pub struct Contact {
     /// Its flag code (flag-icons).
     #[serde(default)]
     pub flag: Option<String>,
+    /// Fields openft does not use (comments, QSL...), kept as they came.
+    #[serde(default)]
+    pub extra: Vec<(String, String)>,
 }
+
+/// ADIF fields openft reads into [`Contact`]; the rest go to `extra`.
+const KNOWN: [&str; 14] = [
+    "CALL",
+    "GRIDSQUARE",
+    "MODE",
+    "RST_SENT",
+    "RST_RCVD",
+    "QSO_DATE",
+    "TIME_ON",
+    "QSO_DATE_OFF",
+    "TIME_OFF",
+    "BAND",
+    "FREQ",
+    "STATION_CALLSIGN",
+    "MY_GRIDSQUARE",
+    "COUNTRY",
+];
 
 const HEADER: &str = "openft contact log\n<ADIF_VER:5>3.1.4\n<PROGRAMID:6>openft\n<EOH>\n";
 
@@ -100,6 +121,9 @@ pub fn to_adif(c: &Contact) -> String {
     field(&mut r, "STATION_CALLSIGN", &c.my_call);
     field(&mut r, "MY_GRIDSQUARE", &c.my_grid);
     field(&mut r, "COUNTRY", c.country.as_deref().unwrap_or(""));
+    for (k, v) in &c.extra {
+        field(&mut r, k, v);
+    }
     r.push_str("<EOR>\n");
     r
 }
@@ -160,6 +184,11 @@ pub fn parse(text: &str) -> Vec<Contact> {
                 my_grid: get("MY_GRIDSQUARE").unwrap_or_default(),
                 country: get("COUNTRY").or_else(|| country.map(|c| c.name.clone())),
                 flag: country.and_then(|c| c.flag.clone()),
+                extra: r
+                    .iter()
+                    .filter(|(k, _)| !KNOWN.contains(&k.as_str()))
+                    .cloned()
+                    .collect(),
                 call,
             })
         })
@@ -177,6 +206,62 @@ pub fn append(path: &Path, c: &Contact) -> std::io::Result<()> {
         f.write_all(HEADER.as_bytes())?;
     }
     f.write_all(to_adif(c).as_bytes())
+}
+
+/// Fills in country and flag from the call (after an edit).
+pub fn with_country(mut c: Contact) -> Contact {
+    c.call = c.call.trim().to_uppercase();
+    let country = openft_core::country_of(&c.call);
+    c.country = country.map(|x| x.name.clone());
+    c.flag = country.and_then(|x| x.flag.clone());
+    c
+}
+
+/// Replaces the log at `path` with `contacts`. The old log is kept as
+/// `log.adi.bak`, and the new one is written aside first so a crash
+/// never leaves half a log.
+pub fn write_all(path: &Path, contacts: &[Contact]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut text = HEADER.to_string();
+    for c in contacts {
+        text.push_str(&to_adif(c));
+    }
+    let tmp = path.with_extension("adi.tmp");
+    std::fs::write(&tmp, text)?;
+    if path.exists() {
+        std::fs::copy(path, path.with_extension("adi.bak"))?;
+    }
+    std::fs::rename(tmp, path)
+}
+
+/// Same contact: same call, band and mode, started in the same minute.
+fn same(a: &Contact, b: &Contact) -> bool {
+    a.call == b.call
+        && a.band == b.band
+        && a.mode.eq_ignore_ascii_case(&b.mode)
+        && a.start_ms.div_euclid(60_000) == b.start_ms.div_euclid(60_000)
+}
+
+/// Adds the contacts of `adif` that are not in the log yet.
+/// Returns (added, already there).
+pub fn import(path: &Path, adif: &str) -> std::io::Result<(usize, usize)> {
+    let mut log = read(path)?;
+    let (mut added, mut skipped) = (0, 0);
+    for c in parse(adif) {
+        if log.iter().any(|l| same(l, &c)) {
+            skipped += 1;
+        } else {
+            log.push(c);
+            added += 1;
+        }
+    }
+    if added > 0 {
+        log.sort_by_key(|c| c.start_ms);
+        write_all(path, &log)?;
+    }
+    Ok((added, skipped))
 }
 
 /// Every contact in the log at `path` (none if there is no log yet).
@@ -207,7 +292,57 @@ mod tests {
             my_grid: "GH80AC".into(),
             country: Some("United States".into()),
             flag: Some("us".into()),
+            extra: Vec::new(),
         }
+    }
+
+    fn temp_log(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("openft-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("log.adi")
+    }
+
+    #[test]
+    fn import_skips_contacts_already_logged_and_keeps_unknown_fields() {
+        let path = temp_log("import");
+        append(&path, &contact()).unwrap();
+        // same contact 20 s later in the minute, plus a new one with a comment
+        let other = "<EOH>\n<CALL:5>K1ABC <QSO_DATE:8>20251206 <TIME_ON:6>054655 <BAND:3>20m <MODE:3>FT8 <EOR>\n\
+                     <CALL:5>PT7PT <QSO_DATE:8>20251205 <TIME_ON:4>1803 <BAND:3>40m <MODE:3>FT8 <COMMENT:7>tnx Zé! <EOR>";
+        assert_eq!(import(&path, other).unwrap(), (1, 1));
+        let log = read(&path).unwrap();
+        assert_eq!(
+            log.iter().map(|c| c.call.as_str()).collect::<Vec<_>>(),
+            ["PT7PT", "K1ABC"]
+        );
+        assert_eq!(
+            log[0].extra,
+            [("COMMENT".to_string(), "tnx Zé!".to_string())]
+        );
+        assert!(to_adif(&log[0]).contains("<COMMENT:7>tnx Zé!"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn rewrite_keeps_a_backup() {
+        let path = temp_log("rewrite");
+        append(&path, &contact()).unwrap();
+        let edited = with_country(Contact {
+            call: "ja1xyz".into(),
+            ..contact()
+        });
+        write_all(&path, &[edited]).unwrap();
+        let log = read(&path).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].call, "JA1XYZ");
+        assert_eq!(log[0].flag.as_deref(), Some("jp"));
+        assert_eq!(
+            read(&path.with_extension("adi.bak")).unwrap()[0].call,
+            "K1ABC"
+        );
+        write_all(&path, &[]).unwrap();
+        assert!(read(&path).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
