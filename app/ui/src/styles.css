@@ -203,3 +203,5 @@ input.vert.tx { accent-color:var(--tx); }
 .steps li { list-style:none; }
 .txmark { font-size:10px; font-weight:600; color:var(--tx); border:1px solid var(--tx); border-radius:4px; padding:0 4px; }
 .row.sent { background:color-mix(in srgb, var(--tx) 8%, transparent); }
+.acts { align-items:center; }
+.check { display:flex; align-items:center; gap:5px; font-size:13px; color:var(--muted); white-space:nowrap; cursor:pointer; }

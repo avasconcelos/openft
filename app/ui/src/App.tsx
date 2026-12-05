@@ -42,6 +42,9 @@ export function App() {
   const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
   const [power, setPower] = useState(() => Number(stored("power", "100")));
   const [policy, setPolicy] = useState(() => stored("cq-policy", "strongest") as CqPolicy);
+  const [wait73, setWait73] = useState(() => stored("wait-73", "1") === "1");
+  const wait73Ref = useRef(wait73);
+  wait73Ref.current = wait73;
   const qsoRef = useRef<Qso | null>(null);
   qsoRef.current = qso;
   const txSlots = useRef<number[]>([]);
@@ -54,13 +57,13 @@ export function App() {
     localStorage.setItem("openft-theme", theme);
   }, [theme]);
   useEffect(() => {
-    for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["drawer-out", outOpen], ["hold-tx", holdTx]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
+    for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["drawer-out", outOpen], ["hold-tx", holdTx], ["wait-73", wait73]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
     localStorage.setItem("openft-wf-colors", colors);
     localStorage.setItem("openft-power", String(power));
     localStorage.setItem("openft-cq-policy", policy);
     localStorage.setItem("openft-rx", String(rxHz));
     localStorage.setItem("openft-tx", String(txHz));
-  }, [advanced, drawer, outOpen, holdTx, rxHz, txHz, colors, power, policy]);
+  }, [advanced, drawer, outOpen, holdTx, rxHz, txHz, colors, power, policy, wait73]);
 
   useEffect(() => {
     const unlisten = [
@@ -79,7 +82,7 @@ export function App() {
           setTxLog((l) => [...l, { slotMs: e.slotMs, message: e.message, freq: qsoRef.current?.freq ?? 0 }].slice(-50));
         } else if (e.kind === "off") {
           const q = qsoRef.current;
-          const after = q && onAirRef.current ? sent(q, onAirRef.current) : null;
+          const after = q && onAirRef.current ? sent(q, onAirRef.current, wait73Ref.current) : null;
           if (after?.done) {
             api.txHalt();
             setLastDone(after.dx);
@@ -229,7 +232,7 @@ export function App() {
 
       <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir} lastDone={lastDone}
         warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx}
-        policy={policy} onPolicy={setPolicy} />
+        policy={policy} onPolicy={setPolicy} wait73={wait73} onWait73={setWait73} />
 
       <TipLayer />
       {settings && (editing || !settings.callsign || !settings.input) && (

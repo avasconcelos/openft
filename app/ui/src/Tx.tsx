@@ -14,10 +14,12 @@ interface BarProps {
   onStop: () => void;
   policy: CqPolicy;
   onPolicy: (p: CqPolicy) => void;
+  wait73: boolean;
+  onWait73: (v: boolean) => void;
 }
 
 /** Footer: what the station is doing, the contact steps, and Call/Stop. */
-export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, policy, onPolicy }: BarProps) {
+export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, policy, onPolicy, wait73, onWait73 }: BarProps) {
   const active = !!qso && !qso.done;
   const state = active
     ? qso.dx ? `Em contato com ${qso.dx}` : "Chamando CQ"
@@ -46,6 +48,9 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
         )}
       </div>
       <div className="acts">
+        <label className="check">
+          <input type="checkbox" checked={wait73} onChange={(e) => onWait73(e.target.checked)} /> Esperar o 73 de despedida
+        </label>
         <select value={policy} onChange={(e) => onPolicy(e.target.value as CqPolicy)} aria-label="Quando responderem meu CQ" title="Quando responderem meu CQ">
           <option value="strongest">Responder o mais forte</option>
           <option value="farthest">Responder o mais distante</option>
