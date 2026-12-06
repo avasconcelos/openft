@@ -5,7 +5,7 @@ A modern, easy FT8/FT4 client for amateur radio. openft aims to make weak-signal
 <!-- Screenshot: add assets/screenshot.png and uncomment the line below. -->
 <!-- ![openft: waterfall, decodes and the contact in progress](assets/screenshot.png) -->
 
-> **Status:** early development. There are no installers yet; you build it from source. It is used on the air with a Xiegu G90 and a Yaesu FT-897D.
+> **Status:** early development. There is a package for Debian, Ubuntu and their relatives; on other systems you build it from source. It is used on the air with a Xiegu G90 and a Yaesu FT-897D.
 
 ## What it does
 
@@ -24,6 +24,16 @@ A modern, easy FT8/FT4 client for amateur radio. openft aims to make weak-signal
 - **PSK Reporter:** openft reports the stations you hear, so you can see where the band is open.
 - **om-logger:** optionally, openft sends your contacts and live decodes to your [om-logger](https://omlogger.qsl.br/), and can take its address and key over from om-ingestion. Contacts that cannot go out wait on disk until the connection is back.
 - **Interface:** in Portuguese, English and Spanish, with several themes.
+
+## Installing
+
+On Ubuntu 22.04 or newer, Debian 12 or newer, Zorin OS 17, Linux Mint 21 and their relatives: download the `.deb` from the [latest release](https://github.com/avasconcelos/openft/releases/latest) and open it, or run:
+
+```sh
+sudo apt install ./openft_*_amd64.deb
+```
+
+It brings Hamlib's `rigctld` along. openft tells you when a new version is out and updates itself when you click **Update**.
 
 ## Building
 

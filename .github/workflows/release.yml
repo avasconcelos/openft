@@ -1,0 +1,63 @@
+name: Release
+
+# Pushing a tag like v0.2.0 builds the .deb, signs it for the in-app
+# updater and publishes both, with latest.json, as a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    # the oldest supported base: a .deb built here also installs on newer
+    # systems (Ubuntu 22.04+, Zorin 17, Mint 21, Debian 12+), not the reverse
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: The tag matches the app's version
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          app=$(jq -r .version app/src-tauri/tauri.conf.json)
+          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$v" != "$app" ] || [ "$v" != "$crate" ]; then
+            echo "tag $v, tauri.conf.json $app, Cargo.toml $crate: set all three to the same version"; exit 1
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y libasound2-dev libpulse-dev pkg-config
+          libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - run: npm ci
+        working-directory: app/ui
+      - name: Build the .deb
+        working-directory: app/src-tauri
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: ../ui/node_modules/.bin/tauri build --bundles deb
+      - name: latest.json, for the updater
+        run: |
+          deb="openft_${VERSION}_amd64.deb"
+          dir=target/release/bundle/deb
+          jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg sig "$(cat "$dir/$deb.sig")" \
+            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$deb" \
+            '{version: $v, pub_date: $date, platforms: {"linux-x86_64-deb": {signature: $sig, url: $url}}}' \
+            > latest.json
+          cat latest.json
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "openft $VERSION" --generate-notes \
+            "target/release/bundle/deb/openft_${VERSION}_amd64.deb" latest.json
