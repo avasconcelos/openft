@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall-math";
+import { blur, F0, F1, freqAt, level, palette, PALETTES, resample, smooth, xOf } from "./waterfall-math";
 
 describe("waterfall", () => {
   it("maps frequency to x and back", () => {
@@ -25,5 +25,53 @@ describe("waterfall", () => {
     expect(p[0]).toEqual([0, 0, 0]);
     expect(p[255]).toEqual([255, 255, 255]);
     expect(p[128][2]).toBeGreaterThan(250);
+  });
+});
+
+describe("waterfall drawing", () => {
+  it("a zoomed span maps its own edges", () => {
+    const span: [number, number] = [1000, 2000];
+    expect(xOf(1000, 500, span)).toBe(0);
+    expect(xOf(1500, 500, span)).toBe(250);
+    expect(freqAt(500, 500, span)).toBe(2000);
+  });
+  it("between bins the value is blended, not blocky", () => {
+    // bins every 10 Hz: 0 dB at 1000 Hz, 10 dB at 1010 Hz
+    const bins = Array.from({ length: 301 }, (_, i) => (i === 101 ? 10 : 0));
+    const px = resample(bins, 10, 21, [1000, 1020]); // 1 Hz per pixel
+    expect(px[0]).toBeCloseTo(0);
+    expect(px[5]).toBeCloseTo(5); // 1005 Hz: halfway
+    expect(px[10]).toBeCloseTo(10);
+    expect(px[15]).toBeCloseTo(5);
+  });
+  it("a pixel covering several bins keeps the strongest, so narrow signals never vanish", () => {
+    const bins = Array.from({ length: 301 }, (_, i) => (i === 157 ? 30 : 0)); // 1570 Hz
+    const px = resample(bins, 10, 28, [200, 3000]); // 100 Hz per pixel
+    expect(Math.max(...px)).toBe(30);
+  });
+  it("smoothing over time steadies the noise without hiding a new signal", () => {
+    const a = smooth(null, Float32Array.from([0, 0]), 0.5);
+    expect([...a]).toEqual([0, 0]);
+    const b = smooth(a, Float32Array.from([10, 0]), 0.5);
+    expect(b[0]).toBe(5);
+    const c = smooth(b, Float32Array.from([10, 0]), 0.5);
+    expect(c[0]).toBe(7.5);
+  });
+  it("level maps dB above the floor to a colour index, with contrast and brightness", () => {
+    // the noise floor is a calm mid colour, like WSJT-X, not black speckles
+    expect(level(0, 0, 25, 0)).toBeGreaterThan(50);
+    expect(level(0, 0, 25, 0)).toBeLessThan(110);
+    expect(level(-10, 0, 25, 0)).toBe(0);
+    expect(level(25, 0, 25, 0)).toBe(255);
+    expect(level(40, 0, 25, 0)).toBe(255);
+    expect(level(10, 0, 10, 0)).toBe(255); // more contrast: weaker signals reach the top
+    expect(level(0, 0, 25, 5)).toBeGreaterThan(0); // brighter: the floor lifts
+  });
+  it("blur softens single-bin noise but keeps a wide signal's height", () => {
+    const spike = blur(Float32Array.from([0, 0, 12, 0, 0]));
+    expect(spike[2]).toBeLessThan(12);
+    expect(spike[1]).toBeGreaterThan(0);
+    const wide = blur(Float32Array.from([10, 10, 10, 10, 10]));
+    expect(Array.from(wide)).toEqual([10, 10, 10, 10, 10]);
   });
 });
