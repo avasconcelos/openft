@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "./api";
 import { nickname, usedBy, withNames } from "./devices";
+import { FindRadio } from "./FindRadio";
 import type { OptExtra } from "./Menu";
 import { LANGS, t, type Key, type Lang } from "./i18n";
 import type { CqPolicy } from "./qso";
@@ -243,7 +244,18 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                   options={[["", outputs === null ? t("set.radio.searching") : t("set.radio.noTx")], ...(outputs ?? []).map((d): [string, string, OptExtra] => [d.id, ...device("tx", d.id, d.name, d.usb)])]} />
               </div>
               <RigFields value={radio.rig} onChange={(rig) => setRadio({ rig })} onPorts={setPorts}
-                label={(p) => device("cat", p.path, p.name, p.usb)} />
+                label={(p) => device("cat", p.path, p.name, p.usb)}
+                find={(modelName) => (
+                  <FindRadio model={radio.rig.model} modelName={modelName} baud={radio.rig.baud}
+                    claimed={s.radios.filter((r) => r.id !== radio.id).map((r) => r.input).filter(Boolean)}
+                    portName={(path) => { const p = ports.find((x) => x.path === path); return p ? device("cat", p.path, p.name, p.usb)[0] : path; }}
+                    inputName={(id) => { const d = inputs?.find((x) => x.id === id); return d ? device("rx", d.id, d.name, d.usb)[0] : id; }}
+                    onUse={(f) => setRadio({
+                      rig: { ...radio.rig, port: f.port ?? radio.rig.port, baud: f.baud ?? radio.rig.baud },
+                      ...(f.input ? { input: f.input } : {}),
+                      ...(f.output ? { output: f.output } : {}),
+                    })} />
+                )} />
               {canName && (
                 <div className="nameit">
                   <span>{t("dev.nameIt", { r: radio.name.trim() })}</span>

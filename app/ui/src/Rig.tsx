@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import * as api from "./api";
 import { formatHz } from "./bands";
 import { t } from "./i18n";
@@ -9,11 +9,13 @@ const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 export const NO_RIG: api.RigSettings = { model: 0, port: "", baud: 19200, ptt: "vox" };
 
 /** "Radio (CAT)" part of the settings. "Testar" connects with these values. */
-export function RigFields({ value, onChange, label, onPorts }: {
+export function RigFields({ value, onChange, label, onPorts, find }: {
   value: api.RigSettings; onChange: (r: api.RigSettings) => void;
   /** Text and extra lines for a port (its nickname, USB socket, who else uses it). */
   label?: (p: api.Port) => [string, OptExtra?];
   onPorts?: (ports: api.Port[]) => void;
+  /** Shown under the model, for a radio with CAT: "Find the radio". */
+  find?: (modelName: string) => ReactNode;
 }) {
   const [models, setModels] = useState<{ id: number; maker: string; name: string }[] | null>(null);
   const [ports, setPorts] = useState<api.Port[]>([]);
@@ -62,6 +64,7 @@ export function RigFields({ value, onChange, label, onPorts }: {
         <Select wide search label={t("cat.model")} value={String(value.model)} options={modelOpts}
           onChange={(v) => { const model = Number(v); if (v) set({ model, port: model === 2 ? "localhost:4532" : (value.port || ports[0]?.path || "") }); }} />
       </div>
+      {value.model > 2 && find?.(models?.find((m) => m.id === value.model)?.name ?? "")}
       {value.model > 0 && (
         <div className="row2">
           {network ? (

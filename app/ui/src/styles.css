@@ -506,3 +506,18 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .menu [role="menuitemradio"] .warn { flex-basis:100%; padding-left:22px; color:var(--new); font-size:12px; }
 .nameit { display:flex; align-items:center; gap:12px; padding:8px 12px; border:1px dashed var(--accent); border-radius:8px; }
 .nameit span { flex:1; }
+
+/* "Find the radio" */
+.findradio { display:grid; gap:8px; }
+.findradio .row { display:flex; align-items:center; gap:10px; }
+.findradio .row small { color:var(--muted); }
+.findradio .result { display:grid; gap:6px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--raised); }
+.findradio p { margin:0; }
+.findradio .ok { color:var(--cq); }
+.findradio .bad { color:var(--me); }
+.findradio .warn { color:var(--new); }
+.findradio dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; }
+.findradio dt { color:var(--muted); }
+.findradio dd { margin:0; }
+.findradio dd small { color:var(--muted); }
+.findradio .acts { display:flex; justify-content:flex-end; gap:8px; }

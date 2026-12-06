@@ -182,6 +182,9 @@ export type RigEvent =
   | ({ kind: "meters" } & Meters);
 export const rigModels = () => invoke<{ id: number; maker: string; name: string }[]>("rig_models");
 export const rigPorts = () => invoke<Port[]>("rig_ports");
+/** What "Find the radio" found; each part null when not found. */
+export interface Found { port: string | null; baud: number | null; freqHz: number | null; input: string | null; output: string | null; how: "hub" | "only" | "att" | null }
+export const findRadio = (model: number, bauds: number[], claimed: string[]) => invoke<Found>("find_radio", { model, bauds, claimed });
 /** Connects (model 0 disconnects); resolves to the first reading. */
 export const rigConnect = (rig: RigSettings) => invoke<RigEvent | null>("rig_connect", { rig });
 /** Tunes the radio. Never transmits. */
