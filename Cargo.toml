@@ -14,6 +14,7 @@ openft-decoder-ft8lib = { path = "crates/openft-decoder-ft8lib" }
 openft-audio = { path = "crates/openft-audio" }
 openft-clock = { path = "crates/openft-clock" }
 openft-rig = { path = "crates/openft-rig" }
+openft-wsjtx = { path = "crates/openft-wsjtx" }
 ctrlc = "3"
 tauri = "2"
 tauri-build = "2"

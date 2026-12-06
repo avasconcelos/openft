@@ -8,7 +8,32 @@ export interface Settings {
   radios: Radio[];
   /** Id of the radio in use. */
   active: string;
+  /** Other programs openft sends to (WSJT-X protocol). */
+  share: ShareSettings;
 }
+/** A program that gets openft's decodes, status and logged contacts. */
+export interface Target {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  on: boolean;
+}
+export interface ShareSettings {
+  targets: Target[];
+  /** Let those programs start a contact ("answer this station"). */
+  acceptReplies: boolean;
+}
+/** What another program asked for. */
+export type ShareRequest =
+  | { kind: "reply"; from: string; timeMs: number; message: string; snr: number; dt: number; df: number }
+  | { kind: "halt"; from: string };
+export interface ShareStatus {
+  dialHz: number; dxCall: string; dxGrid: string; report: string; txEnabled: boolean; transmitting: boolean;
+  rxHz: number; txHz: number; myCall: string; myGrid: string; txMessage: string; radio: string;
+}
+export const shareStatus = (status: ShareStatus) => invoke<void>("share_status", { status });
+export const onShare = (f: (r: ShareRequest) => void) => listen<ShareRequest>("share", (e) => f(e.payload));
 /** One radio: how openft hears it, feeds it and controls it. */
 export interface Radio {
   id: string;

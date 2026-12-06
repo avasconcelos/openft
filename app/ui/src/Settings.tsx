@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import * as api from "./api";
 import { LANGS, t, type Key, type Lang } from "./i18n";
 import type { CqPolicy } from "./qso";
-import { Select } from "./Menu";
+import { Menu, Select } from "./Menu";
 import { NO_RIG, RigFields } from "./Rig";
 import { PALETTES } from "./waterfall-math";
 import { hideTip, showText } from "./Tip";
@@ -21,14 +21,17 @@ export interface Prefs {
   worked: WorkedScope;
 }
 
-export type Tab = "station" | "radios" | "operation" | "look";
-const TABS: [Tab, Key][] = [["station", "set.tab.station"], ["radios", "set.tab.radios"], ["operation", "set.tab.operation"], ["look", "set.tab.look"]];
+export type Tab = "station" | "radios" | "operation" | "programs" | "look";
+const TABS: [Tab, Key][] = [["station", "set.tab.station"], ["radios", "set.tab.radios"], ["operation", "set.tab.operation"], ["programs", "set.tab.programs"], ["look", "set.tab.look"]];
 
 export const THEMES: [string, string][] = [
   ["darcula", "Darcula"], ["onedark", "One Dark (Atom)"], ["dracula", "Dracula"], ["monokai", "Monokai"],
   ["nord", "Nord"], ["gruvbox", "Gruvbox"], ["tokyonight", "Tokyo Night"], ["catppuccin", "Catppuccin Mocha"],
   ["solarized", "Solarized Dark"], ["solarlight", "Solarized Light"], ["github", "GitHub Light"],
 ];
+
+/** Programs offered when adding one, with the port they usually listen on. */
+const PROGRAMS: [name: string, port: number][] = [["GridTracker", 2237], ["CQRLOG", 2238], ["JTAlert", 2239], ["", 2240]];
 
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 export const radioName = (r: api.Radio, i: number) => r.name.trim() || t("radio.unnamed", { n: i + 1 });
@@ -47,7 +50,7 @@ interface Props {
 
 export function SettingsScreen({ initial, prefs: initialPrefs, tab: startTab, firstRun, onSave, onCancel }: Props) {
   const [s, setS] = useState<api.Settings>(() =>
-    initial.radios.length ? initial : { ...initial, radios: [{ id: "1", name: "", input: "", output: "", rig: NO_RIG }], active: "1" });
+    initial.radios.length ? initial : { ...initial, radios: [{ id: "1", name: "", input: "", output: "", rig: NO_RIG }], active: "1", share: initial.share ?? { targets: [], acceptReplies: false } });
   const [prefs, setPrefs] = useState(initialPrefs);
   const [tab, setTab] = useState<Tab>(startTab);
   const [editing, setEditing] = useState(s.active || s.radios[0]?.id);
@@ -89,6 +92,16 @@ export function SettingsScreen({ initial, prefs: initialPrefs, tab: startTab, fi
     const rest = s.radios.filter((r) => r.id !== radio.id);
     setS({ ...s, radios: rest, active: s.active === radio.id ? rest[0].id : s.active });
     setEditing(rest[0].id);
+  };
+
+  const setShare = (share: api.ShareSettings) => setS({ ...s, share });
+  const setTarget = (id: string, patch: Partial<api.Target>) =>
+    setShare({ ...s.share, targets: s.share.targets.map((g) => (g.id === id ? { ...g, ...patch } : g)) });
+  const addTarget = (name: string, port: number) => {
+    // the first free port from the program's usual one
+    const used = new Set(s.share.targets.map((g) => g.port));
+    while (used.has(port)) port++;
+    setShare({ ...s.share, targets: [...s.share.targets, { id: newId(), name, host: "127.0.0.1", port, on: true }] });
   };
 
   const call = s.callsign.trim();
@@ -167,6 +180,29 @@ export function SettingsScreen({ initial, prefs: initialPrefs, tab: startTab, fi
               </div>
               <label className="check"><input type="checkbox" checked={prefs.holdTx} onChange={(e) => setPrefs({ ...prefs, holdTx: e.target.checked })} /> {t("set.hold")}</label>
               <small>{t("set.holdHint")}</small>
+            </section>
+          )}
+          {tab === "programs" && (
+            <section>
+              <p className="intro">{t("set.prog.intro")}</p>
+              <div className="targets">
+                {s.share.targets.length === 0 && <div className="none">{t("set.prog.none")}</div>}
+                {s.share.targets.map((g) => (
+                  <div key={g.id} className="target">
+                    <input type="checkbox" checked={g.on} aria-label={t("set.prog.on")} title={t("set.prog.on")} onChange={(e) => setTarget(g.id, { on: e.target.checked })} />
+                    <input className="name" value={g.name} aria-label={t("set.prog.name")} placeholder={t("set.prog.name")} onChange={(e) => setTarget(g.id, { name: e.target.value })} />
+                    <input className="mono host" value={g.host} aria-label={t("set.prog.host")} placeholder="127.0.0.1" onChange={(e) => setTarget(g.id, { host: e.target.value.trim() })} />
+                    <span className="colon">:</span>
+                    <input className="mono port" value={g.port || ""} inputMode="numeric" aria-label={t("set.prog.port")} placeholder="2237" onChange={(e) => setTarget(g.id, { port: Math.min(65535, Number(e.target.value.replace(/\D/g, "")) || 0) })} />
+                    <button type="button" className="icon del" aria-label={t("set.prog.remove")} data-tip={t("set.prog.remove")} onClick={() => setShare({ ...s.share, targets: s.share.targets.filter((x) => x.id !== g.id) })}>✕</button>
+                  </div>
+                ))}
+              </div>
+              <Menu align="left" className="btn plain add" label={`+ ${t("set.prog.add")}`}
+                items={PROGRAMS.map(([name, port]): [string, () => void] => [name || t("set.prog.other"), () => addTarget(name, port)])} />
+              <small>{t("set.prog.portHint")}</small>
+              <label className="check"><input type="checkbox" checked={s.share.acceptReplies} onChange={(e) => setShare({ ...s.share, acceptReplies: e.target.checked })} /> {t("set.prog.accept")}</label>
+              <small>{t("set.prog.acceptHint")}</small>
             </section>
           )}
           {tab === "look" && (

@@ -1,0 +1,10 @@
+[package]
+name = "openft-wsjtx"
+description = "The WSJT-X UDP protocol, so GridTracker, CQRLOG, JTAlert and loggers work with openft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true

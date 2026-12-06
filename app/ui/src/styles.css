@@ -421,3 +421,16 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .marker.w-band::before { background:color-mix(in srgb, var(--accent) 40%, transparent); }
 .marker.w-dupe { opacity:.55; }
 .marker.w-dupe:hover { opacity:1; }
+
+/* settings › programs */
+.settings .intro { margin:0; color:var(--muted); font-size:13px; }
+.settings .targets { display:flex; flex-direction:column; gap:6px; }
+.settings .targets .none { color:var(--muted); font-size:13px; }
+.settings .target { display:flex; align-items:center; gap:6px; }
+.settings .target .name { flex:1; min-width:0; }
+.settings .target .host { width:130px; }
+.settings .target .port { width:70px; }
+.settings .target .colon { color:var(--muted); }
+.settings .target .del { position:relative; background:none; border:1px solid transparent; border-radius:6px; color:var(--muted); width:28px; height:28px; cursor:pointer; }
+.settings .target .del:hover { color:var(--me); border-color:var(--line); }
+.settings .menu.left { align-self:flex-start; }
