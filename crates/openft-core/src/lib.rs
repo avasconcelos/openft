@@ -6,6 +6,7 @@ mod mode;
 mod slot;
 mod snr;
 mod spectrum;
+pub mod usb;
 mod wav;
 
 pub use cty::{country_of, Country};
