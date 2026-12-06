@@ -116,7 +116,10 @@ mod tests {
 
     #[test]
     fn reads_the_percent_of_any_channel_layout() {
-        assert_eq!(parse_volume("Volume: mono: 65536 / 100% / 0,00 dB\n        balance 0,00\n"), Some(100));
+        assert_eq!(
+            parse_volume("Volume: mono: 65536 / 100% / 0,00 dB\n        balance 0,00\n"),
+            Some(100)
+        );
         assert_eq!(
             parse_volume("Volume: front-left: 40632 /  62% / -12.46 dB,   front-right: 40632 /  62% / -12.46 dB\n"),
             Some(62)

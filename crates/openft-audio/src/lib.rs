@@ -9,7 +9,9 @@ mod playback;
 mod resample;
 
 pub use capture::{AudioEvent, Capture};
-pub use devices::{input_volume, is_virtual, list_inputs, list_outputs, set_input_volume, InputDevice};
+pub use devices::{
+    input_volume, is_virtual, list_inputs, list_outputs, set_input_volume, InputDevice,
+};
 pub use level::level_db;
 pub use playback::Playback;
 pub use resample::Resampler;
