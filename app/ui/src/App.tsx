@@ -422,6 +422,7 @@ export function App() {
     <>
       <header className="bar">
         <div className="side">
+        <div className="brand">open<span>ft</span></div>
         <Menu align="left" className="pick mainmenu" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
         <Health items={[
           { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
@@ -430,7 +431,6 @@ export function App() {
           ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
           ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
         ]} />
-        <div className="brand">open<span>ft</span></div>
         </div>
         <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
           {tuned && <span className="mono freq">{formatHz(tuned.freqHz)}</span>}
