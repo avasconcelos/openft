@@ -78,6 +78,9 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
           <div className="seg" role="group" aria-label={t("cat.ptt")}>
             <button type="button" aria-pressed={ptt === "vox"} onClick={() => set({ ptt: "vox" })}>{t("cat.ptt.audio")}</button>
             <button type="button" aria-pressed={ptt === "cat"} onClick={() => set({ ptt: "cat" })}>{t("cat.ptt.cat")}</button>
+            {/* coming later: kept here so it is not forgotten */}
+            <button type="button" className="soon" disabled data-tip={t("cat.ptt.soon")}>{t("cat.ptt.serial")}</button>
+            <button type="button" className="soon" disabled data-tip={t("cat.ptt.soon")}>flrig</button>
           </div>
           <small>{ptt === "cat" ? t("cat.ptt.catHint") : t("cat.ptt.audioHint")}</small>
         </div>

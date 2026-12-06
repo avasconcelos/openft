@@ -295,6 +295,9 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .settings input:not([type="checkbox"]), .settings select { background-color:var(--surface); border:1px solid var(--line); border-radius:7px; padding:7px 9px; font-size:14px; color:var(--text); }
 .settings select { padding-right:30px; background-position:right 11px center; }
 .settings .seg { align-self:flex-start; }
+.seg button.soon { position:relative; opacity:.45; cursor:default; }
+.seg button.soon[data-tip]::after { right:auto; left:50%; top:auto; bottom:calc(100% + 8px); transform:translate(-50%,4px); }
+.seg button.soon[data-tip]:hover::after { opacity:1; transform:translate(-50%,0); }
 .settings .radios { display:flex; flex-wrap:wrap; gap:6px; }
 .settings .radios button { border:1px solid var(--line); background:none; border-radius:8px; padding:6px 12px; cursor:pointer; color:var(--muted); font-size:14px; }
 .settings .radios button[aria-pressed="true"] { border-color:var(--accent); color:var(--text); background:color-mix(in srgb, var(--accent) 12%, transparent); }
