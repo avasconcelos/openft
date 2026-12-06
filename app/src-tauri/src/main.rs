@@ -5,6 +5,7 @@ mod log;
 mod rig;
 mod session;
 mod settings;
+mod share;
 mod tx;
 
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use std::time::Duration;
 use openft_audio::Capture;
 use openft_clock::ClockStatus;
 use openft_core::Mode;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use settings::Settings;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -35,6 +36,14 @@ struct AppState {
     listening: Mutex<Option<Listening>>,
     transmitter: Mutex<Option<Transmitter>>,
     rig: Mutex<Option<rig::RigConn>>,
+    /// Other programs (WSJT-X protocol); set up when the app starts.
+    share: Mutex<Option<Arc<share::Share>>>,
+}
+
+impl AppState {
+    fn share(&self) -> Option<Arc<share::Share>> {
+        self.share.lock().ok()?.clone()
+    }
 }
 
 #[derive(Serialize)]
@@ -170,8 +179,59 @@ fn get_settings(app: AppHandle) -> Result<Settings, String> {
 }
 
 #[tauri::command]
-fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    settings::save(&settings_path(&app)?, &settings).map_err(|e| e.to_string())
+fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<(), String> {
+    settings::save(&settings_path(&app)?, &settings).map_err(|e| e.to_string())?;
+    if let Some(s) = state.share() {
+        s.configure(&settings.share);
+    }
+    Ok(())
+}
+
+/// What the screen shows, for the other programs (WSJT-X "Status").
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusIn {
+    dial_hz: u64,
+    dx_call: String,
+    dx_grid: String,
+    report: String,
+    tx_enabled: bool,
+    transmitting: bool,
+    rx_hz: u32,
+    tx_hz: u32,
+    my_call: String,
+    my_grid: String,
+    tx_message: String,
+    radio: String,
+}
+
+#[tauri::command]
+fn share_status(state: State<AppState>, status: StatusIn) {
+    if let Some(s) = state.share() {
+        s.send(&openft_wsjtx::Message::Status(openft_wsjtx::Status {
+            dial_hz: status.dial_hz,
+            mode: "FT8".into(),
+            dx_call: status.dx_call,
+            report: status.report,
+            tx_mode: "FT8".into(),
+            tx_enabled: status.tx_enabled,
+            transmitting: status.transmitting,
+            decoding: false,
+            rx_df: status.rx_hz,
+            tx_df: status.tx_hz,
+            de_call: status.my_call,
+            de_grid: status.my_grid,
+            dx_grid: status.dx_grid,
+            tx_watchdog: false,
+            sub_mode: String::new(),
+            fast_mode: false,
+            special_op_mode: 0,
+            freq_tolerance: u32::MAX,
+            tr_period_s: 15,
+            config_name: status.radio,
+            tx_message: status.tx_message,
+        }));
+    }
 }
 
 #[derive(Serialize)]
@@ -260,13 +320,42 @@ fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Adds a finished contact to the log; returns it with its country filled in.
 #[tauri::command]
-fn log_contact(app: AppHandle, mut contact: log::Contact) -> Result<log::Contact, String> {
+fn log_contact(
+    app: AppHandle,
+    state: State<AppState>,
+    mut contact: log::Contact,
+) -> Result<log::Contact, String> {
     if let Some(c) = openft_core::country_of(&contact.call) {
         contact.country = Some(c.name.clone());
         contact.flag = c.flag.clone();
     }
     log::append(&log_path(&app)?, &contact).map_err(|e| e.to_string())?;
+    if let Some(s) = state.share() {
+        tell_logged(&s, &contact);
+    }
     Ok(contact)
+}
+
+/// Tells the other programs about a logged contact, both ways WSJT-X does.
+fn tell_logged(s: &share::Share, c: &log::Contact) {
+    use openft_wsjtx::{Message, QsoLogged};
+    s.send(&Message::QsoLogged(QsoLogged {
+        off_ms: c.end_ms,
+        dx_call: c.call.clone(),
+        dx_grid: c.grid.clone().unwrap_or_default(),
+        tx_hz: c.freq_hz.round() as u64,
+        mode: c.mode.clone(),
+        report_sent: c.rst_sent.clone(),
+        report_rcvd: c.rst_rcvd.clone(),
+        on_ms: c.start_ms,
+        my_call: c.my_call.clone(),
+        my_grid: c.my_grid.clone(),
+        ..Default::default()
+    }));
+    s.send(&Message::LoggedAdif(format!(
+        "<adif_ver:5>3.1.4<programid:6>openft<eoh>\n{}",
+        log::to_adif(c)
+    )));
 }
 
 /// Every logged contact, oldest first.
@@ -332,8 +421,30 @@ fn start_listening(app: AppHandle, state: State<AppState>, input: String) -> Res
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let app2 = app.clone();
+    let shared = state.share();
     let thread = std::thread::spawn(move || {
         let emit = Arc::new(move |e: session::Event| {
+            if let (
+                Some(s),
+                session::Event::Slot {
+                    start_ms, decodes, ..
+                },
+            ) = (&shared, &e)
+            {
+                for d in decodes {
+                    s.send(&openft_wsjtx::Message::Decode(openft_wsjtx::Decode {
+                        new: true,
+                        time_ms: share::time_of_day_ms(*start_ms),
+                        snr: d.snr,
+                        dt: f64::from(d.dt),
+                        df: d.freq.round() as u32,
+                        mode: "~".into(),
+                        message: d.message.clone(),
+                        low_confidence: false,
+                        off_air: false,
+                    }));
+                }
+            }
             let _ = app2.emit("rx", e);
         });
         session::run(capture.blocks(), Mode::Ft8, &stop2, emit);
@@ -351,6 +462,20 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let emit = Arc::new(move |r: share::Request| {
+                let _ = handle.emit("share", r);
+            });
+            // without the socket openft still works, it just shares nothing
+            if let Ok(s) = share::Share::start(emit) {
+                if let Ok(path) = settings_path(app.handle()) {
+                    s.configure(&settings::load(&path).share);
+                }
+                *app.state::<AppState>().share.lock().unwrap() = Some(Arc::new(s));
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_inputs,
             list_outputs,
@@ -373,7 +498,8 @@ fn main() {
             rig_models,
             rig_ports,
             rig_connect,
-            rig_set_freq
+            rig_set_freq,
+            share_status
         ])
         .build(tauri::generate_context!())
         .expect("error while running openft")
@@ -387,6 +513,10 @@ fn main() {
                 }
                 if let Ok(mut r) = state.rig.lock() {
                     *r = None;
+                };
+                // tells the other programs openft closed
+                if let Ok(mut s) = state.share.lock() {
+                    *s = None;
                 };
             }
         });

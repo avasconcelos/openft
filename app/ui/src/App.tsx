@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { BANDS, bandOf, dialOf, formatHz, isToday } from "./bands";
 import { countryName } from "./country";
+import { parse } from "./message";
 import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
@@ -149,6 +150,7 @@ export function App() {
         else setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
       }),
       api.onClock(setClock),
+      api.onShare((r) => shareRef.current(r)),
       api.onRig(setRadio),
       api.onTx((e) => {
         if (e.kind === "onAir") {
@@ -245,6 +247,26 @@ export function App() {
     api.txHalt();
     setQso(null);
   };
+
+  // other programs (GridTracker, CQRLOG...): "stop" and "answer this station"
+  const shareRef = useRef<(r: api.ShareRequest) => void>(() => {});
+  shareRef.current = (r) => {
+    if (r.kind === "halt") return stopTx();
+    const now = Date.now();
+    let slotMs = now - (now % 86_400_000) + r.timeMs;
+    if (slotMs > now + 60_000) slotMs -= 86_400_000; // heard before midnight
+    const row: Row = { snr: r.snr, dt: r.dt, freq: r.df, message: r.message, slotMs, info: parse(r.message, myCall) };
+    setSelected(row.info.call);
+    reply(row);
+  };
+  // and what openft is doing, for them
+  useEffect(() => {
+    api.shareStatus({
+      dialHz, dxCall: qso?.dx ?? "", dxGrid: qso?.grid ?? "", report: qso?.report ?? "",
+      txEnabled: !!qso, transmitting: !!onAir, rxHz, txHz, myCall, myGrid: settings?.grid ?? "",
+      txMessage: onAir ?? (qso ? message(qso, me) : ""), radio: active?.name ?? "",
+    }).catch(() => {});
+  }, [dialHz, qso, onAir, rxHz, txHz, myCall, settings?.grid, active?.name, me]);
 
   const pick = (freq: number, shift: boolean) => {
     if (shift) return setTxHz(freq);
