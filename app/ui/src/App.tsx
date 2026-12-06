@@ -1,6 +1,4 @@
-import { ask } from "@tauri-apps/plugin-dialog";
 import { TxPanel } from "./TxPanel";
-import { checkRows, TxCheck, type Row as CheckRow } from "./TxCheck";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
@@ -75,9 +73,6 @@ export function App() {
   const [tuneUntil, setTuneUntil] = useState<number | null>(null);
   const [meters, setMeters] = useState<api.Meters | null>(null);
   const [clockNow, setClockNow] = useState(Date.now());
-  const tuneAsked = useRef(false);
-  /** "Test without transmitting": null closed, rows null while asking the radio. */
-  const [check, setCheck] = useState<{ rows: CheckRow[] | null } | null>(null);
   const [outputNames, setOutputNames] = useState<Record<string, string>>({});
   const [txLog, setTxLog] = useState<{ slotMs: number; message: string; freq: number }[]>([]);
   const [lastDone, setLastDone] = useState<string | null>(null);
@@ -285,31 +280,6 @@ export function App() {
     return () => clearInterval(id);
   }, [onAirSince]);
   const catPtt = !!active?.rig.model && active.rig.ptt === "cat";
-  const startTune = async () => {
-    if (txBlocked) return setTxError(txBlocked);
-    if (!tuneAsked.current) {
-      const ok = await ask(t("tune.confirm"), { title: t("tune.title"), kind: "warning", okLabel: t("tune.go"), cancelLabel: t("set.cancel") });
-      if (!ok) return;
-      tuneAsked.current = true;
-    }
-    setTxError(null);
-    try {
-      await api.txTune(txHz, catPtt, false);
-    } catch (err) {
-      if (!String(err).includes("does not let openft lower its power")) return setTxError(humanError(err));
-      const full = await ask(t("tune.noLow"), { title: t("tune.title"), kind: "warning", okLabel: t("tune.go"), cancelLabel: t("set.cancel") });
-      if (full) api.txTune(txHz, catPtt, true).catch((e) => setTxError(humanError(e)));
-    }
-  };
-  const runCheck = async () => {
-    setCheck({ rows: null });
-    const facts = { volume: power, clockOk: clock?.ok ?? null, grid: me.grid };
-    try {
-      setCheck({ rows: checkRows(await api.txCheck(!!active?.rig.model, catPtt), facts) });
-    } catch (err) {
-      setCheck({ rows: [{ id: "err", ok: false, text: humanError(err) }, ...checkRows([], facts)] });
-    }
-  };
   const txBlocked =
     !active?.output ? t("block.output") :
     !me.grid ? t("block.grid") :
@@ -469,11 +439,7 @@ export function App() {
           output={outputNames[active?.output ?? ""] ?? active?.output ?? ""} power={power}
           tuneLeft={tuneUntil !== null ? Math.max(0, Math.ceil((tuneUntil - clockNow) / 1000)) : null} />
       )}
-      {check && onAirSince === null && (
-        <TxCheck rows={check.rows} busy={!check.rows} canTune={!txBlocked}
-          onTune={() => { setCheck(null); startTune(); }} onClose={() => setCheck(null)} />
-      )}
-      <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone} onTune={startTune} canTune={!txBlocked} onCheck={runCheck}
+      <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone}
         warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx}
         status={
           <div className="status">

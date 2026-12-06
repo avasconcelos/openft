@@ -68,8 +68,6 @@ pub struct RigConn {
     /// Transmitting: the meters are read too.
     #[cfg_attr(not(test), allow(dead_code))] // set by the transmitter through the shared flag
     watching: Arc<AtomicBool>,
-    /// The power before a low-power tune, put back once off the air.
-    restore: Arc<Mutex<Option<f32>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     // dropped last: stops rigctld
@@ -151,32 +149,14 @@ impl RigConn {
         };
         let rig = Arc::new(Mutex::new(rig));
         let stop = Arc::new(AtomicBool::new(false));
-        let restore: Arc<Mutex<Option<f32>>> = Arc::default();
-        let (r, s, w, back) = (rig.clone(), stop.clone(), watching.clone(), restore.clone());
+        let (r, s, w) = (rig.clone(), stop.clone(), watching.clone());
         let thread = std::thread::spawn(move || {
             let mut refused = Vec::new();
-            // off the air again: the power the operator had comes back
-            let put_back = |rig: &Mutex<Rig>| {
-                let mut saved = back.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(p) = *saved {
-                    let done = rig
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .set_level("RFPOWER", p);
-                    if done.is_ok() {
-                        crate::applog::line("rig", &format!("power back to {:.0}%", p * 100.0));
-                        *saved = None;
-                    }
-                }
-            };
             let mut last_read = std::time::Instant::now();
             while !s.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(50));
                 if s.load(Ordering::Relaxed) {
                     break;
-                }
-                if !w.load(Ordering::Relaxed) {
-                    put_back(&r);
                 }
                 if w.load(Ordering::Relaxed) {
                     let got = meters(
@@ -213,7 +193,6 @@ impl RigConn {
                 rig,
                 ptt,
                 watching,
-                restore,
                 stop,
                 thread: Some(thread),
                 _daemon: daemon,
@@ -244,29 +223,6 @@ impl RigConn {
         let ptt = rig.ptt();
         let power = rig.level("RFPOWER").ok().flatten();
         (state, ptt, power)
-    }
-
-    /// Lowers the power to `fraction` (0–1 of the radio's maximum) for a tune;
-    /// the old power comes back by itself once off the air. Ok(false): the
-    /// radio doesn't let openft read or set its power.
-    pub fn lower_power(&self, fraction: f32) -> Result<bool, RigError> {
-        let mut rig = self.rig.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(now) = rig.level("RFPOWER")? else {
-            return Ok(false);
-        };
-        let mut saved = self.restore.lock().unwrap_or_else(|e| e.into_inner());
-        // a second tune keeps the power from before the first
-        if saved.is_none() {
-            *saved = Some(now);
-        }
-        match rig.set_level("RFPOWER", fraction) {
-            Ok(()) => Ok(true),
-            Err(RigError::Refused(_)) => {
-                *saved = None;
-                Ok(false)
-            }
-            Err(e) => Err(e),
-        }
     }
 
     /// What keys the radio, when it is set to key through CAT.
@@ -374,14 +330,6 @@ impl Drop for RigConn {
         if let Some(p) = &self.ptt {
             let _ = p.unkey_now();
         }
-        // a tune cut short by switching radios: its power comes back too
-        if let Some(p) = *self.restore.lock().unwrap_or_else(|e| e.into_inner()) {
-            let _ = self
-                .rig
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_level("RFPOWER", p);
-        }
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -422,18 +370,12 @@ mod tests {
         let freq = Arc::new(Mutex::new(21_074_000u64));
         let ptt = Arc::new(AtomicBool::new(false));
         let power = Arc::new(Mutex::new(String::from("1.000")));
-        let att = Arc::new(Mutex::new(String::from("0")));
         let log = seen.clone();
         std::thread::spawn(move || {
             // one thread per client, like rigctld
             for s in listener.incoming().flatten() {
-                let (freq, log, ptt, power, att) = (
-                    freq.clone(),
-                    log.clone(),
-                    ptt.clone(),
-                    power.clone(),
-                    att.clone(),
-                );
+                let (freq, log, ptt, power) =
+                    (freq.clone(), log.clone(), ptt.clone(), power.clone());
                 std::thread::spawn(move || {
                     let mut w = s.try_clone().unwrap();
                     for line in BufReader::new(s).lines().map_while(Result::ok) {
@@ -460,12 +402,6 @@ mod tests {
                             ["l", "RFPOWER_METER_WATTS"] => "48.000000\n".into(),
                             ["l", "SWR"] => "1.200000\n".into(),
                             ["l", "RFPOWER"] => format!("{}\n", power.lock().unwrap()),
-                            ["l", "ATT"] => format!("{}\n", att.lock().unwrap()),
-                            ["L", "ATT", v] => {
-                                log.lock().unwrap().push(line.clone());
-                                *att.lock().unwrap() = v.to_string();
-                                "RPRT 0\n".into()
-                            }
                             ["L", "RFPOWER", v] => {
                                 log.lock().unwrap().push(line.clone());
                                 *power.lock().unwrap() = v.to_string();
@@ -575,49 +511,6 @@ mod tests {
             events.lock().unwrap().contains(&meters),
             "{:?}",
             events.lock().unwrap()
-        );
-    }
-
-    #[test]
-    fn low_power_holds_while_on_the_air_and_the_old_power_comes_back_after() {
-        let (port, seen) = fake_rigctld_seen();
-        let cfg = RigSettings {
-            model: NET_RIGCTL,
-            port,
-            baud: 0,
-            ptt: Ptt::Vox,
-        };
-        let on_air = Arc::new(AtomicBool::new(true));
-        let (conn, _) = RigConn::open_watched(&cfg, Arc::new(|_| {}), on_air.clone()).unwrap();
-        assert!(
-            conn.lower_power(0.1).unwrap(),
-            "the radio lets openft set the power"
-        );
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(
-            *seen.lock().unwrap(),
-            ["L RFPOWER 0.100"],
-            "low while on the air"
-        );
-        on_air.store(false, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(
-            *seen.lock().unwrap(),
-            ["L RFPOWER 0.100", "L RFPOWER 1.000"],
-            "back to the old power once off the air"
-        );
-    }
-
-    #[test]
-    fn the_attenuator_is_put_back_even_when_measuring_fails() {
-        let (addr, seen) = fake_rigctld_seen();
-        let mut rig = Rig::connect(&addr).unwrap();
-        let r: Result<(), String> =
-            crate::detect::with_attenuator(&mut rig, || Err("the sound card went away".into()));
-        assert_eq!(r, Err("the sound card went away".into()));
-        assert_eq!(
-            *seen.lock().unwrap(),
-            vec!["L ATT 20.000".to_string(), "L ATT 0.000".to_string()]
         );
     }
 

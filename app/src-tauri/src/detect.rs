@@ -1,9 +1,7 @@
 //! Finding a radio's CAT port and sound card without unplugging anything.
-//! Only reading commands go to the radio, plus the attenuator (or preamp),
-//! which is always put back. Never PTT.
+//! Only reading commands go to the radio: never PTT, never a setting.
 
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use openft_core::usb;
 use openft_rig::{Rig, RigError};
@@ -24,8 +22,6 @@ pub enum How {
     Hub,
     /// The only USB card no other radio uses.
     Only,
-    /// Its noise changed when openft switched the attenuator.
-    Att,
 }
 
 /// The sound card of the radio whose CAT port is on `cat_usb`, when the USB
@@ -58,82 +54,12 @@ pub fn pick_audio(
     }
 }
 
-/// The one input whose level moved by 6 dB or more; none or several: None.
-pub fn changed(before: &[(String, f32)], after: &[(String, f32)]) -> Option<String> {
-    let moved: Vec<&String> = after
-        .iter()
-        .filter(|(id, a)| {
-            before
-                .iter()
-                .find(|(b, _)| b == id)
-                .is_some_and(|(_, b)| (a - b).abs() >= 6.0)
-        })
-        .map(|(id, _)| id)
-        .collect();
-    match moved.as_slice() {
-        [one] => Some((*one).clone()),
-        _ => None,
-    }
-}
-
 /// The output on the same USB card as the input.
 pub fn output_for(input_usb: &str, outputs: &[Dev]) -> Option<String> {
     outputs
         .iter()
         .find(|d| d.usb.as_deref() == Some(input_usb))
         .map(|d| d.id.clone())
-}
-
-/// Runs `f` with the attenuator switched (on if it was off, off if it was
-/// on); falls back to the preamp when the radio has no attenuator through
-/// CAT. Whatever `f` returns, the old setting is put back.
-pub fn with_attenuator<T>(
-    rig: &mut Rig,
-    f: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
-    let (name, old, on) = match rig.level("ATT") {
-        Ok(Some(v)) => ("ATT", v, 20.0),
-        _ => match rig.level("PREAMP") {
-            Ok(Some(v)) => ("PREAMP", v, 10.0),
-            _ => {
-                return Err(
-                    "the radio switches neither its attenuator nor its preamp through CAT".into(),
-                )
-            }
-        },
-    };
-    let new = if old > 0.0 { 0.0 } else { on };
-    rig.set_level(name, new).map_err(|e| e.to_string())?;
-    crate::applog::line("detect", &format!("{name} {old} -> {new}"));
-    let out = f();
-    let back = rig.set_level(name, old);
-    crate::applog::line("detect", &format!("{name} back to {old}: {back:?}"));
-    out
-}
-
-/// Average level of each input over `secs`, all at once. Inputs that don't
-/// open are left out.
-pub fn levels(ids: &[String], secs: f64) -> Vec<(String, f32)> {
-    let captures: Vec<(String, openft_audio::Capture)> = ids
-        .iter()
-        .filter_map(|id| Some((id.clone(), openft_audio::Capture::start(id).ok()?)))
-        .collect();
-    let mut sums: HashMap<String, (f32, u32)> = HashMap::new();
-    let end = Instant::now() + Duration::from_secs_f64(secs);
-    while Instant::now() < end {
-        for (id, c) in &captures {
-            while let Ok(openft_audio::AudioEvent::Block { level_db, .. }) = c.blocks().try_recv() {
-                let e = sums.entry(id.clone()).or_default();
-                e.0 += level_db;
-                e.1 += 1;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    sums.into_iter()
-        .filter(|(_, (_, n))| *n > 0)
-        .map(|(id, (s, n))| (id, s / n as f32))
-        .collect()
 }
 
 /// Asks the radio for its frequency on `port` at each baud in turn; the
@@ -194,17 +120,6 @@ mod tests {
             Some(("b".into(), How::Only))
         );
         assert_eq!(pick_audio(None, &ins, &[]), None);
-    }
-
-    #[test]
-    fn only_one_clear_change_counts() {
-        let b = [("a".to_string(), 40.0), ("b".to_string(), 42.0)];
-        assert_eq!(
-            changed(&b, &[("a".into(), 20.0), ("b".into(), 41.5)]),
-            Some("a".into())
-        );
-        assert_eq!(changed(&b, &[("a".into(), 20.0), ("b".into(), 20.0)]), None);
-        assert_eq!(changed(&b, &[("a".into(), 37.0), ("b".into(), 43.0)]), None);
     }
 
     #[test]

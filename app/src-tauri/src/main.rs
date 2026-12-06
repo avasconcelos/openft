@@ -222,8 +222,6 @@ fn tx_start(
     })?
 }
 
-/// User action: a steady tone on the transmit frequency, to set the ALC and
-/// check the SWR; ends by itself after 30 s, or with Stop.
 /// One line of "Test without transmitting". `ok`: None when it doesn't apply
 /// or is only advice.
 #[derive(Serialize)]
@@ -294,25 +292,12 @@ async fn tx_check(
     Ok(out)
 }
 
-/// The power a tune uses, as a fraction of the radio's maximum.
-const TUNE_POWER: f32 = 0.1;
-
 /// User action: a steady tone on the transmit frequency, to set the ALC and
-/// check the SWR, at low power; ends by itself after 30 s, or with Stop.
-/// When the radio won't let openft lower its power, it refuses unless
-/// `full_power` (the operator agreed).
+/// check the SWR; ends by itself after a few seconds, or with Stop. openft
+/// never changes the radio's power: the operator lowers it on the radio.
 #[tauri::command]
-fn tx_tune(
-    state: State<AppState>,
-    freq: f32,
-    cat_ptt: bool,
-    full_power: bool,
-) -> Result<(), String> {
-    applog::line(
-        "tx",
-        &format!("tune {freq:.0} Hz cat_ptt={cat_ptt} full_power={full_power}"),
-    );
-    // lock order: transmitter, then rig
+fn tx_tune(state: State<AppState>, freq: f32, cat_ptt: bool) -> Result<(), String> {
+    applog::line("tx", &format!("tune {freq:.0} Hz cat_ptt={cat_ptt}"));
     let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
     let t = transmitter
         .as_ref()
@@ -320,20 +305,6 @@ fn tx_tune(
     if cat_ptt && !t.tx.has_keyer() {
         applog::line("tx", "refused: PTT through CAT, but CAT is not connected");
         return Err("PTT is set to CAT, but the radio is not connected".to_string());
-    }
-    // on the air from here, so the old power is only put back after the tune
-    state.on_air.store(true, Ordering::Relaxed);
-    let lowered = state
-        .rig
-        .lock()
-        .map_err(|e| e.to_string())?
-        .as_ref()
-        .map(|r| r.lower_power(TUNE_POWER));
-    let low = matches!(lowered, Some(Ok(true)));
-    applog::line("tx", &format!("tune power lowered: {lowered:?}"));
-    if !low && !full_power {
-        state.on_air.store(false, Ordering::Relaxed);
-        return Err("the radio does not let openft lower its power".to_string());
     }
     t.tx.tune(freq);
     Ok(())
@@ -645,32 +616,7 @@ fn find_radio_now(model: u32, bauds: &[u32], claimed: &[String]) -> Found {
     let inputs = devs(openft_audio::list_inputs(false));
     let outputs = devs(openft_audio::list_outputs(false));
     let cat_usb = cat.as_ref().and_then(|(p, _, _)| p.usb.clone());
-    let mut pick = detect::pick_audio(cat_usb.as_deref(), &inputs, claimed);
-    if let (None, Some((p, baud, _))) = (&pick, &cat) {
-        let free: Vec<String> = inputs
-            .iter()
-            .filter(|d| d.usb.is_some() && !claimed.contains(&d.id))
-            .map(|d| d.id.clone())
-            .collect();
-        if free.len() > 1 {
-            let by_att = (|| -> Result<Option<String>, String> {
-                let d =
-                    openft_rig::Rigctld::start(model, &p.path, *baud).map_err(|e| e.to_string())?;
-                let mut rig = openft_rig::Rig::connect(&d.addr()).map_err(|e| e.to_string())?;
-                let before = detect::levels(&free, 1.0);
-                let after = detect::with_attenuator(&mut rig, || {
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                    Ok(detect::levels(&free, 1.0))
-                })?;
-                applog::line("detect", &format!("levels {before:?} -> {after:?}"));
-                Ok(detect::changed(&before, &after))
-            })();
-            applog::line("detect", &format!("by attenuator: {by_att:?}"));
-            if let Ok(Some(id)) = by_att {
-                pick = Some((id, detect::How::Att));
-            }
-        }
-    }
+    let pick = detect::pick_audio(cat_usb.as_deref(), &inputs, claimed);
     let input_usb = pick
         .as_ref()
         .and_then(|(id, _)| inputs.iter().find(|d| &d.id == id))

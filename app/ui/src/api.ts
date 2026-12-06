@@ -111,7 +111,7 @@ export type TxEvent =
   /** `why` names an i18n text (tx.halt.*); `detail` is the technical cause, English, maybe empty. */
   | { kind: "halted"; why: "keyRefused" | "unkeyFailed" | "watchdog" | "badMessage" | "stillOnAir"; detail: string };
 /** User action: a steady tone for 30 s at most (Stop ends it). */
-export const txTune = (freq: number, catPtt: boolean, fullPower: boolean) => invoke<void>("tx_tune", { freq, catPtt, fullPower });
+export const txTune = (freq: number, catPtt: boolean) => invoke<void>("tx_tune", { freq, catPtt });
 /** One line of "Test without transmitting"; ok null: doesn't apply or only advice. */
 export interface CheckItem { id: "output" | "cat" | "mode" | "ptt" | "pttKeyed" | "power" | "vox"; ok: boolean | null; detail: string }
 export const txCheck = (hasCat: boolean, catPtt: boolean) => invoke<CheckItem[]>("tx_check", { hasCat, catPtt });
@@ -183,7 +183,7 @@ export type RigEvent =
 export const rigModels = () => invoke<{ id: number; maker: string; name: string }[]>("rig_models");
 export const rigPorts = () => invoke<Port[]>("rig_ports");
 /** What "Find the radio" found; each part null when not found. */
-export interface Found { port: string | null; baud: number | null; freqHz: number | null; input: string | null; output: string | null; how: "hub" | "only" | "att" | null }
+export interface Found { port: string | null; baud: number | null; freqHz: number | null; input: string | null; output: string | null; how: "hub" | "only" | null }
 export const findRadio = (model: number, bauds: number[], claimed: string[]) => invoke<Found>("find_radio", { model, bauds, claimed });
 /** Connects (model 0 disconnects); resolves to the first reading. */
 export const rigConnect = (rig: RigSettings) => invoke<RigEvent | null>("rig_connect", { rig });

@@ -25,7 +25,7 @@ pub const PTT_TAIL_S: f64 = 0.2;
 /// Stop after this long without a user action, like WSJT-X's Tx watchdog.
 pub const WATCHDOG_S: f64 = 6.0 * 60.0;
 /// A tune (steady tone, to set ALC and check SWR) never lasts longer.
-pub const TUNE_S: f64 = 30.0;
+pub const TUNE_S: f64 = 10.0;
 
 /// Where transmit audio goes. Implemented by the sound card and by tests.
 pub trait Output: Send + Sync + 'static {
