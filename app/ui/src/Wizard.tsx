@@ -152,7 +152,9 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
     if (taken.length && !(await ask(t("dev.takeAll", { r: [...new Set(taken.map(([, by]) => by))].join(", ") }), { title: t("dev.takeTitle"), kind: "warning", okLabel: t("dev.takeOk"), cancelLabel: t("set.cancel") }))) return;
     log(`done ${JSON.stringify(radioFrom(d, ""))}`);
     const { id: _id, ...radio } = radioFrom(d, "");
-    onDone(radio);
+    // the levels set during the assistant become this radio's own
+    const level = Number(localStorage.getItem("openft-power"));
+    onDone({ ...radio, txLevel: Number.isFinite(level) && localStorage.getItem("openft-power") !== null ? level : null, rxVolume: inVol });
   };
   const copyReport = async () => {
     const summary = `assistant at ${step}: ${JSON.stringify(radioFrom(d, ""))}`;

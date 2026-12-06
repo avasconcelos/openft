@@ -112,7 +112,23 @@ export function App() {
   onAirRef.current = onAir;
 
   const active = settings?.radios.find((r) => r.id === settings.active) ?? null;
-  const [inVol, setInVol] = useInputVolume(active?.input, drawer);
+  /** Bumped after openft sets a card's volume itself, so the slider reads it again. */
+  const [volSet, setVolSet] = useState(0);
+  const [inVol, setCardVol] = useInputVolume(active?.input, `${drawer} ${volSet}`);
+  // the RX and TX levels belong to the radio: saved once the slider rests
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const saveTimer = useRef<number | undefined>(undefined);
+  const keepLevel = (patch: Pick<api.Radio, "txLevel"> | Pick<api.Radio, "rxVolume">) => {
+    const s = settingsRef.current;
+    if (!s) return;
+    const next = { ...s, radios: s.radios.map((r) => (r.id === s.active ? { ...r, ...patch } : r)) };
+    settingsRef.current = next;
+    setSettings(next);
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => api.saveSettings(settingsRef.current!).catch(() => {}), 600);
+  };
+  const setInVol = (v: number) => { setCardVol(v); keepLevel({ rxVolume: v }); };
   const tuned = radio?.kind === "state" ? radio : null;
   const onBand = tuned ? bandOf(tuned.freqHz) ?? "" : radioBand;
   const dialHz = tuned ? tuned.freqHz : dialOf(radioBand, mode);
@@ -172,8 +188,16 @@ export function App() {
     setLevels([]);
     setRadio(null);
     if (!r) return;
+    // this radio's own levels: the TX level, and the RX card's volume when it was set
+    const level = r.txLevel ?? Number(stored("power", "100"));
+    setPower(level);
+    localStorage.setItem("openft-power", String(level));
+    if (r.rxVolume != null) {
+      await api.setInputVolume(r.input, r.rxVolume).catch(() => {});
+      setVolSet((n) => n + 1);
+    }
     await api.startListening(r.input, modeRef.current).catch((err) => setLost(humanError(err)));
-    if (r.output) await api.openOutput(r.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(humanError(err)));
+    if (r.output) await api.openOutput(r.output, level / 100).catch((err) => setTxError(humanError(err)));
     else await api.closeOutput();
     if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
     else api.rigConnect(NO_RIG).catch(() => {});
@@ -449,6 +473,7 @@ export function App() {
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={setTxHz} power={power} onPower={(v) => {
           setPower(v);
+          keepLevel({ txLevel: v });
           api.txGain(v / 100).catch(() => {});
         }} />
       </main>

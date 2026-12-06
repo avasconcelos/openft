@@ -58,6 +58,10 @@ export interface Radio {
   /** Audio to the radio (TX); empty = listen only. */
   output: string;
   rig: RigSettings;
+  /** openft's TX level for this radio, percent; null/absent = not set yet. */
+  txLevel?: number | null;
+  /** The RX card's capture volume for this radio, percent; null/absent = leave the card alone. */
+  rxVolume?: number | null;
 }
 export interface RigSettings {
   /** Hamlib model number; 2 = a rigctld already running. */

@@ -11,10 +11,13 @@ export function useInputVolume(id: string | null | undefined, again?: unknown): 
   const [vol, setVol] = useState<number | null>(null);
   const busy = useRef(false);
   const next = useRef<number | null>(null);
+  /** Bumped by every change: a read that started earlier must not undo it. */
+  const changes = useRef(0);
   useEffect(() => {
     if (!id) { setVol(null); return; }
     let live = true;
-    api.inputVolume(id).then((v) => live && setVol(v)).catch(() => {});
+    const at = changes.current;
+    api.inputVolume(id).then((v) => live && at === changes.current && setVol(v)).catch(() => {});
     return () => { live = false; };
   }, [id, again]);
   const push = async () => {
@@ -26,6 +29,6 @@ export function useInputVolume(id: string | null | undefined, again?: unknown): 
     busy.current = false;
     push();
   };
-  const change = (v: number) => { setVol(v); next.current = v; push(); };
+  const change = (v: number) => { changes.current++; setVol(v); next.current = v; push(); };
   return [vol, change];
 }
