@@ -6,6 +6,12 @@ export function nickname(names: DeviceName[], kind: DeviceKind, usb: string | nu
   return names.find((n) => n.kind === kind && n.usb === usb)?.name ?? null;
 }
 
+/** How a device shows in lists: "IC-7300 RX (USB Audio CODEC)", or just the system's name. */
+export function deviceLabel(names: DeviceName[], kind: DeviceKind, usb: string | null, sysName: string): string {
+  const nick = nickname(names, kind, usb);
+  return nick ? `${nick} (${sysName})` : sysName;
+}
+
 const field = (r: Radio, kind: DeviceKind) => (kind === "rx" ? r.input : kind === "tx" ? r.output : r.rig.port);
 
 /** The other radio that already uses this device, or null. Only a warning: one cable may move between radios. */

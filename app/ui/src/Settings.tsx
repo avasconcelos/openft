@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import * as api from "./api";
-import { nickname, usedBy } from "./devices";
+import { deviceLabel, usedBy } from "./devices";
 import { Wizard } from "./Wizard";
 import type { OptExtra } from "./Menu";
 import { LANGS, t, type Key, type Lang } from "./i18n";
@@ -140,7 +140,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
   /** A device as the lists show it: its nickname, its USB socket, and the other radio using it. */
   const device = (kind: api.DeviceKind, id: string, sysName: string, usb: string | null): [string, OptExtra] => {
     const by = radio ? usedBy(s.radios, radio.id, kind, id) : null;
-    return [nickname(names, kind, usb) ?? sysName, { warn: by ? t("dev.usedBy", { r: by }) : undefined }];
+    return [deviceLabel(names, kind, usb, sysName), { warn: by ? t("dev.usedBy", { r: by }) : undefined }];
   };
   const add = (from?: api.Radio) => {
     const id = newId();

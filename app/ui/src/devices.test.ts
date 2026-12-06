@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceName, Radio } from "./api";
-import { nickname, usedBy, withNames } from "./devices";
+import { deviceLabel, nickname, usedBy, withNames } from "./devices";
 
 describe("device names", () => {
   it("a nickname follows the USB port, not the system name", () => {
@@ -8,6 +8,12 @@ describe("device names", () => {
     expect(nickname(names, "rx", "u:3.1")).toBe("IC-7300 RX");
     expect(nickname(names, "tx", "u:3.1")).toBeNull();
     expect(nickname(names, "rx", null)).toBeNull();
+  });
+
+  it("a named device keeps its real name in brackets", () => {
+    const names = [{ kind: "rx", usb: "u:3.1", name: "IC-7300 RX" }] as DeviceName[];
+    expect(deviceLabel(names, "rx", "u:3.1", "USB Audio CODEC")).toBe("IC-7300 RX (USB Audio CODEC)");
+    expect(deviceLabel(names, "rx", null, "Built-in Audio")).toBe("Built-in Audio");
   });
 
   it("used by names the other radio only", () => {

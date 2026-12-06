@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useState } from "react";
 import * as api from "./api";
-import { withNames } from "./devices";
+import { deviceLabel, withNames } from "./devices";
 import { humanError } from "./errors";
 import { t } from "./i18n";
 import { Select, type Opt } from "./Menu";
@@ -201,7 +201,7 @@ export function Wizard({ radios, names, onDone, onManual, onClose }: {
                   {inputs.map((i) => (
                     <li key={i.id}>
                       <button type="button" aria-pressed={d.input === i.id} onClick={() => chooseCard(i.id)}>
-                        <span>{names.find((n) => n.kind === "rx" && n.usb === i.usb)?.name ?? i.name}</span>
+                        <span>{deviceLabel(names, "rx", i.usb, i.name)}</span>
                         <Meter db={levels[i.id]} />
                       </button>
                     </li>
@@ -234,7 +234,7 @@ export function Wizard({ radios, names, onDone, onManual, onClose }: {
             {d.input && !d.output && (
               <div className="field">{t("wz.hear.out")}
                 <Select wide label={t("wz.hear.out")} value={d.output} placeholder={t("wz.hear.outPick")}
-                  options={outputs.map((o): Opt => [o.id, names.find((n) => n.kind === "tx" && n.usb === o.usb)?.name ?? o.name])}
+                  options={outputs.map((o): Opt => [o.id, deviceLabel(names, "tx", o.usb, o.name)])}
                   onChange={(output) => set({ output })} />
               </div>
             )}
