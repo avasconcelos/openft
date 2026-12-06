@@ -25,7 +25,8 @@ export interface Row extends Decode {
   tx?: boolean;
 }
 
-export type Filter = "all" | "cq" | "me" | "rx";
+/** "new": stations from a country never contacted. */
+export type Filter = "all" | "cq" | "me" | "rx" | "new";
 
 /** Slots kept on screen (10 minutes of FT8). */
 export const MAX_SLOTS = 40;
@@ -43,12 +44,13 @@ export interface ShownSlot {
   rows: Row[];
 }
 
-export function visible(history: Slot[], filter: Filter, myCall: string, rxHz = 0): ShownSlot[] {
+export function visible(history: Slot[], filter: Filter, myCall: string, rxHz = 0, isNew: (r: Row) => boolean = () => false): ShownSlot[] {
   const keep = (r: Row) =>
     filter === "all" ||
     (filter === "cq" && r.info.kind === "cq") ||
     (filter === "me" && r.info.kind === "me") ||
-    (filter === "rx" && (r.info.kind === "me" || Math.abs(r.freq - rxHz) <= RX_WINDOW_HZ));
+    (filter === "rx" && (r.info.kind === "me" || Math.abs(r.freq - rxHz) <= RX_WINDOW_HZ)) ||
+    (filter === "new" && isNew(r));
   return history
     .map((s) => ({ label: s.label, startMs: s.startMs, rows: s.decodes.map((d) => ({ ...d, slotMs: s.startMs, info: parse(d.message, myCall) })).filter(keep) }))
     .filter((s) => s.rows.length > 0);

@@ -5,6 +5,9 @@ import type { CqPolicy } from "./qso";
 import { Select } from "./Menu";
 import { NO_RIG, RigFields } from "./Rig";
 import { PALETTES } from "./waterfall-math";
+import { hideTip, showText } from "./Tip";
+import { indexLog, workedState, workedTip, type WorkedScope } from "./worked";
+import { countryName } from "./country";
 
 /** Interface preferences, kept in the browser storage. */
 export interface Prefs {
@@ -15,6 +18,7 @@ export interface Prefs {
   wait73: boolean;
   policy: CqPolicy;
   holdTx: boolean;
+  worked: WorkedScope;
 }
 
 export type Tab = "station" | "radios" | "operation" | "look";
@@ -153,6 +157,14 @@ export function SettingsScreen({ initial, prefs: initialPrefs, tab: startTab, fi
                 <Select wide label={t("set.policy")} value={prefs.policy} onChange={(v) => setPrefs({ ...prefs, policy: v as CqPolicy })}
                   options={[["strongest", t("set.policy.strongest")], ["farthest", t("set.policy.farthest")], ["manual", t("set.policy.manual")]]} />
               </div>
+              <div className="field">{t("set.worked")}
+                <div className="seg" role="group" aria-label={t("set.worked")}>
+                  <button type="button" aria-pressed={prefs.worked === "any"} onClick={() => setPrefs({ ...prefs, worked: "any" })}>{t("set.worked.any")}</button>
+                  <button type="button" aria-pressed={prefs.worked === "band"} onClick={() => setPrefs({ ...prefs, worked: "band" })}>{t("set.worked.band")}</button>
+                </div>
+                <WorkedPreview scope={prefs.worked} />
+                <small>{t("set.worked.hint")}</small>
+              </div>
               <label className="check"><input type="checkbox" checked={prefs.holdTx} onChange={(e) => setPrefs({ ...prefs, holdTx: e.target.checked })} /> {t("set.hold")}</label>
               <small>{t("set.holdHint")}</small>
             </section>
@@ -182,5 +194,32 @@ export function SettingsScreen({ initial, prefs: initialPrefs, tab: startTab, fi
         </div>
       </div>
     </form>
+  );
+}
+
+/** A few stations as the decode list would mark them, on 15m, with this scope. */
+const SAMPLE_LOG = indexLog([
+  { call: "JA1XYZ", band: "20m", mode: "FT8", country: "Japan", startMs: Date.UTC(2026, 10, 12, 9, 30) },
+  { call: "PY2AAA", band: "15m", mode: "FT8", country: "Brazil", startMs: Date.UTC(2026, 11, 1, 13, 5) },
+].map((c) => ({ ...c, grid: null, freqHz: 0, rstSent: "", rstRcvd: "", endMs: c.startMs, myCall: "", myGrid: "", flag: "" })));
+const SAMPLE: [call: string, country: string, flag: string, grid: string][] = [
+  ["JT1CO", "Mongolia", "mn", "ON48"], ["K1ABC", "United States", "us", "FN42"], ["JA1XYZ", "Japan", "jp", "PM95"], ["PY2AAA", "Brazil", "br", "GG66"],
+];
+
+function WorkedPreview({ scope }: { scope: WorkedScope }) {
+  return (
+    <div className="worked-preview" aria-hidden>
+      {SAMPLE.map(([call, country, flag, grid]) => {
+        const w = workedState(SAMPLE_LOG, call, country, "15m", "FT8", scope)!;
+        const name = countryName(country, flag);
+        return (
+          <div key={call} className={`row w-${w.state}`}>
+            <span className={`flag fi fi-${flag}`} />
+            <span className="call"><span className="c" onMouseEnter={(e) => showText(e, workedTip(w, name))} onMouseLeave={hideTip}>{call}</span><span className="where">{name} · {grid}</span></span>
+            <span className="text mono k-cq">CQ {call} {grid}</span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
