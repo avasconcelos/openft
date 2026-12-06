@@ -1,6 +1,8 @@
 import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type { Row } from "./history";
+import { hideTip, showText } from "./Tip";
+import type { WorkedState } from "./worked";
 import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall-math";
 
 /** dB above the line's noise floor that maps to the strongest colour. */
@@ -16,11 +18,13 @@ interface Props {
   rxHz: number;
   txHz: number;
   markers: Row[];
+  /** How each marked station relates to the log (a stripe, explained on hover). */
+  worked: (r: Row) => { state: WorkedState; tip: string } | null;
   onPick: (freq: number, shift: boolean) => void;
   onMarker: (call: string) => void;
 }
 
-export function Waterfall({ subscribe, theme, colors, rxHz, txHz, markers, onPick, onMarker }: Props) {
+export function Waterfall({ subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(1000);
   const [left, setLeft] = useState(SLOT_S);
@@ -76,11 +80,15 @@ export function Waterfall({ subscribe, theme, colors, rxHz, txHz, markers, onPic
   return (
     <div className="wf-wrap">
       <canvas className="wf" ref={canvas} onPointerDown={pick} aria-label={t("wf.label")} />
-      {markers.map((m) => (
-        <button key={m.info.call! + m.freq} className={`marker k-${m.info.kind}`} style={{ left: xOf(m.freq, width) }} onClick={() => onMarker(m.info.call!)}>
-          {m.info.call}
-        </button>
-      ))}
+      {markers.map((m) => {
+        const w = worked(m);
+        return (
+          <button key={m.info.call! + m.freq} className={`marker k-${m.info.kind}${w ? ` w-${w.state}` : ""}`} style={{ left: xOf(m.freq, width) }} onClick={() => onMarker(m.info.call!)}
+            onMouseEnter={w ? (e) => showText(e, w.tip) : undefined} onMouseLeave={hideTip}>
+            {m.info.call}
+          </button>
+        );
+      })}
       <div className="fline rx" style={{ left: xOf(rxHz, width) }} />
       <div className="fline tx" style={{ left: xOf(txHz, width) }} />
       <div className="clock" title={t("wf.clock")}>
