@@ -551,3 +551,10 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard .byhand { display:grid; gap:10px; }
 .wizard .cards small.ok { color:var(--cq); }
 .wizard .cards small.bad { color:var(--me); }
+
+/* the report, shown whole when it cannot be copied */
+.reportback { position:fixed; inset:0; z-index:50; display:grid; place-items:center; background:rgba(0,0,0,.55); }
+.reportbox { width:min(760px, 92vw); height:min(560px, 86vh); display:flex; flex-direction:column; gap:10px; padding:20px 22px; background:var(--surface); border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 48px rgba(0,0,0,.45); }
+.reportbox h3, .reportbox p { margin:0; }
+.reportbox textarea { flex:1; min-height:0; resize:none; padding:10px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; font:12px/1.45 "JetBrains Mono", ui-monospace, monospace; }
+.reportbox .acts { display:flex; align-items:center; justify-content:flex-end; gap:10px; }

@@ -5,6 +5,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { deviceLabel, usedBy } from "./devices";
 import { humanError } from "./errors";
 import { t } from "./i18n";
+import { copyText, ReportBox } from "./Report";
 import { Select, type Opt } from "./Menu";
 import { TxTest } from "./TxTest";
 import { KITS, kitFor, levelWord, radioFrom, stepsFor, type Draft, type Step } from "./wizard";
@@ -59,13 +60,14 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const [err, setErr] = useState<string | null>(null);
   const [pickCard, setPickCard] = useState(false);
   const [report, setReport] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ text: string; path: string } | null>(null);
   const [passed, setPassed] = useState<boolean | null>(null);
   const [ports, setPorts] = useState<api.Port[]>([]);
   /** Choosing the port by hand: the answer of each port tried. */
   const [byHand, setByHand] = useState<Record<string, "busy" | "no" | number> | null>(null);
 
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".reportback") && onClose();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
@@ -150,9 +152,9 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const copyReport = async () => {
     const summary = `assistant: ${JSON.stringify(radioFrom(d, ""))}`;
     try {
-      const [text] = await api.diagnostics(summary);
-      const ok = await navigator.clipboard.writeText(text).then(() => true, () => false);
-      setReport(ok ? t("wz.copied") : t("wz.notCopied"));
+      const [text, path] = await api.diagnostics(summary);
+      if (await copyText(text)) setReport(t("wz.copied"));
+      else { setReport(null); setShown({ text, path }); }
     } catch (e) { setReport(humanError(e)); }
   };
 
@@ -312,6 +314,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
               <button type="button" className="btn plain" onClick={copyReport}>{t("wz.report")}</button>
               {report && <small>{report}</small>}
             </div>
+            {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
           </section>
         )}
 

@@ -3,6 +3,7 @@ import * as api from "./api";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { deviceLabel, takeOver, usedBy } from "./devices";
 import { Wizard } from "./Wizard";
+import { copyText, ReportBox } from "./Report";
 import { LANGS, t, type Key, type Lang } from "./i18n";
 import type { CqPolicy } from "./qso";
 import { Menu, Select } from "./Menu";
@@ -81,12 +82,13 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     initial.radios.length ? initial : { ...initial, radios: [{ id: "1", name: "", input: "", output: "", rig: NO_RIG }], active: "1", share: initial.share ?? { targets: [], acceptReplies: false }, psk: initial.psk ?? { enabled: true } });
   const om = s.omlog ?? NO_OMLOG;
   const [diag, setDiag] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ text: string; path: string } | null>(null);
   const copyDiag = async () => {
     setDiag(t("set.diagWorking"));
     try {
       const [text, path] = await api.diagnostics(`${navigator.userAgent} ${window.screen.width}x${window.screen.height}`);
-      const copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
-      setDiag(copied ? t("set.diagCopied", { path }) : t("set.diagSaved", { path }));
+      if (await copyText(text)) setDiag(t("set.diagCopied", { path }));
+      else { setDiag(null); setShown({ text, path }); }
     } catch (e) {
       setDiag(humanError(e));
     }
@@ -115,7 +117,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     api.findOmIngestion().then(setIngestion).catch(() => {});
     api.findWsjtx().then((w) => setWsjtx(w && (w.callsign || w.rigModel) ? w : null)).catch(() => {});
     // Escape inside the "new radio" assistant closes only the assistant
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && !document.querySelector(".wzback") && onCancel();
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && !document.querySelector(".wzback, .reportback") && onCancel();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -199,6 +201,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
         {error && <span className="err">{error}</span>}
         {diag && <span className="diag-msg">{diag}</span>}
         <button type="button" className="btn plain" onClick={copyDiag}>{t("set.diag")}</button>
+        {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
         {!firstRun && <button type="button" className="btn plain" onClick={onCancel}>{t("set.cancel")}</button>}
         <button className="btn go" disabled={!ready}>{firstRun ? t("set.start") : t("set.save")}</button>
       </header>
