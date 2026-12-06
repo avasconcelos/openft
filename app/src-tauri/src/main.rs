@@ -184,7 +184,9 @@ fn tx_update(state: State<AppState>, message: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn tx_halt(state: State<AppState>) -> Result<(), String> {
+// async: runs off the main thread, so the screen never freezes while the
+// radio is being taken off the air
+async fn tx_halt(state: State<'_, AppState>) -> Result<(), String> {
     with_tx(&state, |t| t.tx.halt())
 }
 

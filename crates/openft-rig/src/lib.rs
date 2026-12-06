@@ -183,7 +183,7 @@ impl Rig {
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                Err(RigError::NoAnswer("tempo esgotado".into()))
+                Err(RigError::NoAnswer("timed out".into()))
             }
             Err(e) => Err(e.into()),
         }
@@ -214,7 +214,7 @@ impl Rig {
         let l = self.ask("f", 1)?;
         l[0].parse::<f64>()
             .map(|f| f.round() as u64)
-            .map_err(|_| RigError::NoAnswer(format!("resposta estranha: {}", l[0])))
+            .map_err(|_| RigError::NoAnswer(format!("unexpected answer: {}", l[0])))
     }
 
     /// Tunes the radio to `hz`. Does not transmit.
@@ -226,6 +226,16 @@ impl Rig {
     /// Only the transmit engine calls this, on a user's request to transmit.
     pub fn set_ptt(&mut self, on: bool) -> Result<(), RigError> {
         self.ask(if on { "T 1" } else { "T 0" }, 0).map(|_| ())
+    }
+
+    /// Whether the transmitter is keyed, as the radio reports it; `None` when
+    /// the radio can't tell.
+    pub fn ptt(&mut self) -> Result<Option<bool>, RigError> {
+        match self.ask("t", 1) {
+            Ok(l) => Ok(Some(l[0].trim() != "0")),
+            Err(RigError::Refused(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Mode, e.g. "USB" or "PKTUSB".
