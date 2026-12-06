@@ -20,6 +20,10 @@ const SLOT_S: f64 = 15.0;
 const TX_START_S: f64 = 0.5;
 /// The clip is queued this long before it starts, after the last decode.
 const QUEUE_AHEAD_S: f64 = 0.4;
+/// The transmitter is keyed this long before the audio starts.
+pub const PTT_LEAD_S: f64 = 0.2;
+/// And kept keyed this long after the audio ends, so the last tone gets out.
+pub const PTT_TAIL_S: f64 = 0.2;
 /// Stop after this long without a user action, like WSJT-X's Tx watchdog.
 pub const WATCHDOG_S: f64 = 6.0 * 60.0;
 
@@ -40,6 +44,12 @@ impl Output for Playback {
     fn stop(&self) {
         Playback::stop(self)
     }
+}
+
+/// Keys the radio's transmitter (PTT), e.g. through CAT. Without one the
+/// radio is keyed by the audio itself (VOX).
+pub trait Keyer: Send + Sync + 'static {
+    fn key(&self, on: bool) -> Result<(), String>;
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -73,6 +83,10 @@ struct State {
     /// Slot start (ms) and message of what is queued or playing.
     queued: Option<(i64, String)>,
     on_air: bool,
+    /// The transmitter is keyed through the [`Keyer`].
+    keyed: bool,
+    /// Unkeying failed and was reported; it is retried until it works.
+    unkey_failed: bool,
 }
 
 /// Seconds since the Unix epoch.
@@ -92,25 +106,38 @@ fn next_slot(now: f64, even: bool) -> f64 {
     k as f64 * SLOT_S
 }
 
+type Emit = Arc<dyn Fn(TxEvent) + Send + Sync>;
+
 pub struct Tx {
     state: Arc<Mutex<State>>,
     output: Arc<dyn Output>,
+    keyer: Arc<Mutex<Option<Arc<dyn Keyer>>>>,
+    emit: Emit,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Tx {
-    pub fn new(output: Arc<dyn Output>, emit: Arc<dyn Fn(TxEvent) + Send + Sync>) -> Tx {
+    pub fn new(output: Arc<dyn Output>, emit: Emit) -> Tx {
         let state = Arc::new(Mutex::new(State::default()));
+        let keyer: Arc<Mutex<Option<Arc<dyn Keyer>>>> = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
-        let (s, o, st) = (state.clone(), output.clone(), stop.clone());
+        let (s, o, k, e, st) = (
+            state.clone(),
+            output.clone(),
+            keyer.clone(),
+            emit.clone(),
+            stop.clone(),
+        );
         let thread = std::thread::spawn(move || {
             while !st.load(Ordering::Relaxed) {
+                let key = k.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 tick(
                     &mut s.lock().unwrap_or_else(|e| e.into_inner()),
                     now_s(),
                     &*o,
-                    &*emit,
+                    key.as_deref(),
+                    &*e,
                 );
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -118,6 +145,8 @@ impl Tx {
         Tx {
             state,
             output,
+            keyer,
+            emit,
             stop,
             thread: Some(thread),
         }
@@ -142,11 +171,21 @@ impl Tx {
         }
     }
 
-    /// Stops transmitting now.
+    /// Stops transmitting now, unkeying the radio.
     pub fn halt(&self) {
-        let mut s = self.lock();
-        s.request = None;
-        self.output.stop();
+        let key = self.keyer();
+        stop_now(&mut self.lock(), &*self.output, key.as_deref(), &*self.emit);
+    }
+
+    /// Keys the radio through `keyer` from now on (`None`: VOX). Stops any
+    /// transmission first, unkeying through the old one.
+    pub fn set_keyer(&self, keyer: Option<Arc<dyn Keyer>>) {
+        self.halt();
+        *self.keyer.lock().unwrap_or_else(|e| e.into_inner()) = keyer;
+    }
+
+    fn keyer(&self) -> Option<Arc<dyn Keyer>> {
+        self.keyer.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -164,10 +203,55 @@ impl Drop for Tx {
     }
 }
 
-fn tick(s: &mut State, now: f64, out: &dyn Output, emit: &dyn Fn(TxEvent)) {
+/// Drops the request, silences the audio and unkeys the radio.
+fn stop_now(s: &mut State, out: &dyn Output, key: Option<&dyn Keyer>, emit: &dyn Fn(TxEvent)) {
+    s.request = None;
+    out.stop();
+    set_key(s, key, false, emit);
+}
+
+/// Keys or unkeys the radio when it is not already so. Returns false when
+/// the radio refused.
+fn set_key(s: &mut State, key: Option<&dyn Keyer>, on: bool, emit: &dyn Fn(TxEvent)) -> bool {
+    let Some(k) = key else { return true };
+    if s.keyed == on {
+        return true;
+    }
+    match k.key(on) {
+        Ok(()) => {
+            s.keyed = on;
+            s.unkey_failed = false;
+            true
+        }
+        Err(e) if on => {
+            emit(TxEvent::Halted {
+                reason: format!("O rádio não aceitou o comando de transmitir (CAT): {e}"),
+            });
+            false
+        }
+        Err(e) => {
+            if !s.unkey_failed {
+                s.unkey_failed = true;
+                emit(TxEvent::Halted {
+                    reason: format!(
+                        "Não consegui tirar o rádio do ar pelo CAT ({e}). Confira o rádio; vou tentar de novo."
+                    ),
+                });
+            }
+            false
+        }
+    }
+}
+
+fn tick(
+    s: &mut State,
+    now: f64,
+    out: &dyn Output,
+    key: Option<&dyn Keyer>,
+    emit: &dyn Fn(TxEvent),
+) {
     if s.request.is_some() && now - s.last_user_s > WATCHDOG_S {
-        s.request = None;
-        out.stop();
+        stop_now(s, out, key, emit);
         emit(TxEvent::Halted {
             reason: "Parei de transmitir: 6 minutos sem você mexer no openft".into(),
         });
@@ -176,7 +260,7 @@ fn tick(s: &mut State, now: f64, out: &dyn Output, emit: &dyn Fn(TxEvent)) {
     // what is queued or on the air
     if let Some((slot_ms, msg)) = s.queued.clone() {
         let start = slot_ms as f64 / 1000.0 + TX_START_S;
-        let end = start + f64::from(Mode::Ft8.min_signal_seconds()).max(12.64);
+        let end = start + f64::from(Mode::Ft8.min_signal_seconds()).max(12.64) + PTT_TAIL_S;
         if s.request.is_none() || now >= end {
             if s.request.is_none() {
                 out.stop();
@@ -195,6 +279,21 @@ fn tick(s: &mut State, now: f64, out: &dyn Output, emit: &dyn Fn(TxEvent)) {
         }
     }
 
+    queue(s, now, out, emit);
+
+    // the radio is keyed from just before the audio until just after it
+    let want = s.request.is_some()
+        && s.queued.as_ref().is_some_and(|(ms, _)| {
+            let start = *ms as f64 / 1000.0 + TX_START_S;
+            now >= start - PTT_LEAD_S
+        });
+    if !set_key(s, key, want, emit) && want {
+        stop_now(s, out, key, emit);
+    }
+}
+
+/// Encodes and queues the message for the next slot it can still make.
+fn queue(s: &mut State, now: f64, out: &dyn Output, emit: &dyn Fn(TxEvent)) {
     let Some(r) = s.request.clone() else { return };
     let slot = next_slot(now - TX_START_S, r.even); // the slot we can still prepare
     let slot_ms = (slot * 1000.0).round() as i64;
@@ -250,18 +349,159 @@ mod tests {
         }
     }
 
-    /// Start of an even slot (1_765_000_020 / 15 = 117_666_668).
+    /// A radio keyed through CAT: records each command, and can refuse.
+    #[derive(Default)]
+    struct FakeKey {
+        sent: Mutex<Vec<bool>>,
+        refuse_on: AtomicBool,
+        refuse_off: AtomicBool,
+    }
+    impl Keyer for FakeKey {
+        fn key(&self, on: bool) -> Result<(), String> {
+            let refuse = if on {
+                &self.refuse_on
+            } else {
+                &self.refuse_off
+            };
+            if refuse.load(Ordering::Relaxed) {
+                return Err("RPRT -9".into());
+            }
+            self.sent.lock().unwrap().push(on);
+            Ok(())
+        }
+    }
+    impl FakeKey {
+        fn sent(&self) -> Vec<bool> {
+            self.sent.lock().unwrap().clone()
+        }
+    }
+
     /// Start of an even slot (1_765_000_020 / 15 = 117_666_668).
     const T0: f64 = 1_765_000_020.0;
 
     fn run(s: &mut State, out: &Fake, from: f64, to: f64) -> Vec<TxEvent> {
+        run_keyed(s, out, None, from, to)
+    }
+
+    fn run_keyed(
+        s: &mut State,
+        out: &Fake,
+        key: Option<&FakeKey>,
+        from: f64,
+        to: f64,
+    ) -> Vec<TxEvent> {
         let events = Mutex::new(Vec::new());
         let mut t = from;
         while t < to {
-            tick(s, t, out, &|e| events.lock().unwrap().push(e));
+            tick(s, t, out, key.map(|k| k as &dyn Keyer), &|e| {
+                events.lock().unwrap().push(e)
+            });
             t += 0.05;
         }
         events.into_inner().unwrap()
+    }
+
+    #[test]
+    fn keys_just_before_the_audio_and_unkeys_after_it() {
+        let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
+        request(&mut s, "CQ PY4KS GH80", true, T0 - 2.0);
+        let start = T0 + TX_START_S; // first even slot after T0 - 2 s
+        run_keyed(
+            &mut s,
+            &out,
+            Some(&key),
+            T0 - 2.0,
+            start - PTT_LEAD_S - 0.06,
+        );
+        assert!(key.sent().is_empty(), "not keyed before the lead time");
+        run_keyed(&mut s, &out, Some(&key), start - PTT_LEAD_S - 0.06, start);
+        assert_eq!(key.sent(), [true], "keyed before the audio starts");
+        run_keyed(&mut s, &out, Some(&key), start, start + 12.64);
+        assert_eq!(key.sent(), [true], "still keyed while the audio plays");
+        run_keyed(
+            &mut s,
+            &out,
+            Some(&key),
+            start + 12.64,
+            start + 12.64 + PTT_TAIL_S + 0.1,
+        );
+        assert_eq!(key.sent(), [true, false], "unkeyed once the audio is out");
+        assert!(s.request.is_some(), "and goes on to the next slot");
+    }
+
+    #[test]
+    fn stopping_unkeys_at_once() {
+        let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
+        request(&mut s, "CQ PY4KS GH80", true, T0 - 2.0);
+        let start = T0 + TX_START_S; // first even slot after T0 - 2 s
+        run_keyed(&mut s, &out, Some(&key), T0 - 2.0, start + 2.0);
+        stop_now(&mut s, &out, Some(&key), &|_| {});
+        assert_eq!(key.sent(), [true, false]);
+        assert!(s.request.is_none());
+        run_keyed(&mut s, &out, Some(&key), start + 2.0, start + 60.0);
+        assert_eq!(key.sent(), [true, false], "nothing else after stopping");
+    }
+
+    #[test]
+    fn watchdog_unkeys() {
+        let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
+        request(&mut s, "CQ PY4KS GH80", true, T0);
+        run_keyed(&mut s, &out, Some(&key), T0, T0 + WATCHDOG_S + 15.0);
+        assert_eq!(key.sent().last(), Some(&false));
+        assert!(s.request.is_none());
+    }
+
+    #[test]
+    fn a_radio_that_refuses_to_key_stops_the_transmission() {
+        let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
+        key.refuse_on.store(true, Ordering::Relaxed);
+        request(&mut s, "CQ PY4KS GH80", true, T0);
+        let ev = run_keyed(&mut s, &out, Some(&key), T0, T0 + 60.0);
+        assert!(s.request.is_none());
+        assert!(
+            *out.stops.lock().unwrap() >= 1,
+            "the queued audio is cancelled"
+        );
+        assert_eq!(
+            ev.iter()
+                .filter(|e| matches!(e, TxEvent::Halted { .. }))
+                .count(),
+            1
+        );
+        assert!(!ev.iter().any(|e| matches!(e, TxEvent::OnAir { .. })));
+    }
+
+    #[test]
+    fn a_failed_unkey_is_retried_and_reported_once() {
+        let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
+        request(&mut s, "CQ PY4KS GH80", true, T0 - 2.0);
+        let start = T0 + TX_START_S; // first even slot after T0 - 2 s
+        run_keyed(&mut s, &out, Some(&key), T0 - 2.0, start + 1.0);
+        key.refuse_off.store(true, Ordering::Relaxed);
+        let ev = Mutex::new(Vec::new());
+        stop_now(&mut s, &out, Some(&key), &|e| ev.lock().unwrap().push(e));
+        let mut ev = ev.into_inner().unwrap();
+        ev.extend(run_keyed(
+            &mut s,
+            &out,
+            Some(&key),
+            start + 1.0,
+            start + 3.0,
+        ));
+        assert_eq!(
+            ev.iter()
+                .filter(|e| matches!(e, TxEvent::Halted { .. }))
+                .count(),
+            1,
+            "{ev:?}"
+        );
+        key.refuse_off.store(false, Ordering::Relaxed);
+        run_keyed(&mut s, &out, Some(&key), start + 3.0, start + 3.2);
+        assert_eq!(
+            key.sent(),
+            [true, false],
+            "unkeyed as soon as the radio answers"
+        );
     }
 
     fn request(s: &mut State, msg: &str, even: bool, at: f64) {

@@ -26,6 +26,8 @@ export interface RigSettings {
   /** Serial port, or "host:port" for model 2. */
   port: string;
   baud: number;
+  /** How the radio is keyed: by the audio (VOX or an interface like SignaLink) or through CAT. */
+  ptt: "vox" | "cat";
 }
 export interface Input {
   id: string;
