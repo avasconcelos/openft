@@ -22,7 +22,7 @@ const LEVEL_HIGH_DB: f32 = 60.0;
 pub fn devices(all: bool) -> ExitCode {
     match list_inputs(all) {
         Ok(list) if list.is_empty() => {
-            eprintln!("Nenhuma entrada de áudio encontrada.");
+            eprintln!("No audio input found.");
             ExitCode::FAILURE
         }
         Ok(list) => {
@@ -44,20 +44,16 @@ pub fn clock_line(status: &ClockStatus) -> String {
         ClockStatus::Good { offset_s } => {
             // round first and add 0.0 so tiny negatives print "+0.00", not "-0.00"
             let shown = (offset_s * 100.0).round() / 100.0 + 0.0;
-            format!("Relógio certo ({shown:+.2} s)")
+            format!("Clock is right ({shown:+.2} s)")
         }
         ClockStatus::Off { offset_s } => {
-            let dir = if *offset_s > 0.0 {
-                "atrasado"
-            } else {
-                "adiantado"
-            };
+            let dir = if *offset_s > 0.0 { "behind" } else { "ahead" };
             format!(
-                "Relógio {dir} {:.1} s: ajuste antes de transmitir",
+                "Clock {dir} {:.1} s: fix it before transmitting",
                 offset_s.abs()
             )
         }
-        ClockStatus::Unknown(_) => "Não consegui conferir o relógio".to_string(),
+        ClockStatus::Unknown(_) => "Could not check the clock".to_string(),
     }
 }
 
@@ -85,7 +81,7 @@ pub fn listen(input: &str, mode: Mode, save: Option<PathBuf>) -> ExitCode {
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
-            eprintln!("Veja as entradas disponíveis com: openft-cli devices");
+            eprintln!("See the available inputs with: openft-cli devices");
             return ExitCode::FAILURE;
         }
     };
@@ -115,7 +111,7 @@ pub fn listen(input: &str, mode: Mode, save: Option<PathBuf>) -> ExitCode {
                         .map(|d| format_decode(&slot.label(), d))
                         .collect()
                 }
-                Err(e) => vec![format!("{} erro: {e}", slot.label())],
+                Err(e) => vec![format!("{} error: {e}", slot.label())],
             };
             if lines.is_empty() {
                 lines.push(format!("{}  (nada decodificado)", slot.label()));
@@ -150,9 +146,9 @@ pub fn listen(input: &str, mode: Mode, save: Option<PathBuf>) -> ExitCode {
                 }
             }
             Ok(AudioEvent::Lost(reason)) => {
-                println!("\r\x1b[2KPerdi a entrada de áudio ({reason}). Tentando de novo...");
+                println!("\r\x1b[2KLost the audio input ({reason}). Trying again...");
             }
-            Ok(AudioEvent::Restored) => println!("\r\x1b[2KEntrada de áudio de volta."),
+            Ok(AudioEvent::Restored) => println!("\r\x1b[2KAudio input is back."),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
@@ -172,23 +168,23 @@ mod tests {
     fn clock_lines() {
         assert_eq!(
             clock_line(&ClockStatus::Good { offset_s: -0.001 }),
-            "Relógio certo (+0.00 s)"
+            "Clock is right (+0.00 s)"
         );
         assert_eq!(
             clock_line(&ClockStatus::Good { offset_s: 0.12 }),
-            "Relógio certo (+0.12 s)"
+            "Clock is right (+0.12 s)"
         );
         assert_eq!(
             clock_line(&ClockStatus::Off { offset_s: 0.8 }),
-            "Relógio atrasado 0.8 s: ajuste antes de transmitir"
+            "Clock behind 0.8 s: fix it before transmitting"
         );
         assert_eq!(
             clock_line(&ClockStatus::Off { offset_s: -1.5 }),
-            "Relógio adiantado 1.5 s: ajuste antes de transmitir"
+            "Clock ahead 1.5 s: fix it before transmitting"
         );
         assert_eq!(
             clock_line(&ClockStatus::Unknown("x".into())),
-            "Não consegui conferir o relógio"
+            "Could not check the clock"
         );
     }
 

@@ -75,6 +75,8 @@ export type RxEvent =
   | ({ kind: "slot" } & Slot)
   | { kind: "audio"; lost: string | null };
 
+/** WSJT-X's settings and log on this computer, or null. */
+export const findWsjtx = () => invoke<import("./wsjtx").WsjtxFound | null>("find_wsjtx");
 export const listInputs = () => invoke<Input[]>("list_inputs");
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
@@ -84,7 +86,8 @@ export type TxEvent =
   | { kind: "queued"; message: string; slotMs: number }
   | { kind: "onAir"; message: string; slotMs: number }
   | { kind: "off" }
-  | { kind: "halted"; reason: string };
+  /** `why` names an i18n text (tx.halt.*); `detail` is the technical cause, English, maybe empty. */
+  | { kind: "halted"; why: "keyRefused" | "unkeyFailed" | "watchdog" | "badMessage"; detail: string };
 
 export const listOutputs = () => invoke<Input[]>("list_outputs");
 export const openOutput = (output: string, gain: number) => invoke<void>("open_output", { output, gain });
@@ -121,7 +124,8 @@ export const getLog = () => invoke<Contact[]>("get_log");
 /** Copies the log to `path`; resolves to the number of contacts. */
 export const exportLog = (path: string) => invoke<number>("export_log", { path });
 /** Replaces the whole log (after an edit or delete); resolves to it as saved. */
-export const saveLog = (contacts: Contact[]) => invoke<Contact[]>("save_log", { contacts });
+/** Takes `remove` out of the log and puts `add` in; returns `add` as saved (country filled in). */
+export const changeLog = (remove: Contact[], add: Contact[]) => invoke<Contact[]>("change_log", { remove, add });
 export interface ImportReport {
   /** Contacts added to the log. */
   added: Contact[];

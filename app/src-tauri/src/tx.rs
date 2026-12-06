@@ -63,8 +63,23 @@ pub enum TxEvent {
     OnAir { message: String, slot_ms: i64 },
     /// The transmission ended (or was halted).
     Off,
-    /// Transmitting stopped; `reason` says why in plain words.
-    Halted { reason: String },
+    /// Transmitting stopped: `why` is translated on screen, `detail` is the
+    /// technical cause (English, may be empty).
+    Halted { why: Halt, detail: String },
+}
+
+/// Why transmitting stopped.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Halt {
+    /// The radio refused the CAT command to transmit.
+    KeyRefused,
+    /// The radio did not leave the air through CAT (retried).
+    UnkeyFailed,
+    /// Six minutes without the operator touching openft.
+    Watchdog,
+    /// The message could not be encoded.
+    BadMessage,
 }
 
 #[derive(Debug, Clone)]
@@ -233,7 +248,8 @@ fn set_key(s: &mut State, key: Option<&dyn Keyer>, on: bool, emit: &dyn Fn(TxEve
         }
         Err(e) if on => {
             emit(TxEvent::Halted {
-                reason: format!("O rádio não aceitou o comando de transmitir (CAT): {e}"),
+                why: Halt::KeyRefused,
+                detail: e,
             });
             false
         }
@@ -241,9 +257,8 @@ fn set_key(s: &mut State, key: Option<&dyn Keyer>, on: bool, emit: &dyn Fn(TxEve
             if !s.unkey_failed {
                 s.unkey_failed = true;
                 emit(TxEvent::Halted {
-                    reason: format!(
-                        "Não consegui tirar o rádio do ar pelo CAT ({e}). Confira o rádio; vou tentar de novo."
-                    ),
+                    why: Halt::UnkeyFailed,
+                    detail: e,
                 });
             }
             false
@@ -261,7 +276,8 @@ fn tick(
     if s.request.is_some() && now - s.last_user_s > WATCHDOG_S {
         stop_now(s, out, key, emit);
         emit(TxEvent::Halted {
-            reason: "Parei de transmitir: 6 minutos sem você mexer no openft".into(),
+            why: Halt::Watchdog,
+            detail: String::new(),
         });
     }
 
@@ -324,7 +340,8 @@ fn queue(s: &mut State, now: f64, out: &dyn Output, emit: &dyn Fn(TxEvent)) {
             Err(e) => {
                 s.request = None;
                 emit(TxEvent::Halted {
-                    reason: format!("Não consegui montar a mensagem: {e}"),
+                    why: Halt::BadMessage,
+                    detail: e.to_string(),
                 });
             }
         }
