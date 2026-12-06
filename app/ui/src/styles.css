@@ -540,3 +540,15 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wzmeter.low i { background:var(--new); }
 .wzmeter.high i { background:var(--me); }
 .wizard .bigmeter .wzmeter .track { height:14px; border-radius:7px; }
+
+.wizard .caution { display:grid; gap:10px; padding:12px 14px; border:1px solid var(--new); border-radius:8px; background:color-mix(in srgb, var(--new) 8%, transparent); }
+.wizard .caution b { color:var(--new); font-weight:600; }
+.wizard .onair { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px; border:1px solid var(--tx); border-radius:8px; }
+.wizard .onair b { color:var(--tx); }
+.wizard .meters { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0; font-size:15px; }
+.wizard .meters dt { color:var(--muted); }
+.wizard .meters dd { margin:0; }
+.wizard .danger { padding:14px; border-radius:8px; background:var(--me); color:#fff; font-weight:700; font-size:16px; }
+.wizard .byhand { display:grid; gap:10px; }
+.wizard .cards small.ok { color:var(--cq); }
+.wizard .cards small.bad { color:var(--me); }

@@ -457,9 +457,8 @@ export function App() {
         <SettingsScreen psk={psk} omlog={omlog} initial={settings} prefs={prefs} tab={editing ?? "station"} firstRun={firstRun}
           onCancel={() => {
             setEditing(null);
-            // "Test" may have connected another radio: go back to the one in use
-            if (active?.rig.model) api.rigConnect(active.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
-            else api.rigConnect(NO_RIG).catch(() => {});
+            // "Test" or the new-radio assistant may have connected another radio: back to the one in use
+            connectRadio(active ?? null);
           }}
           onSave={async (s, p) => {
             await api.saveSettings(s);

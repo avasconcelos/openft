@@ -106,7 +106,7 @@ export type TxEvent =
   | { kind: "off" }
   /** `why` names an i18n text (tx.halt.*); `detail` is the technical cause, English, maybe empty. */
   | { kind: "halted"; why: "keyRefused" | "unkeyFailed" | "watchdog" | "badMessage" | "stillOnAir"; detail: string };
-/** User action: a steady tone for 30 s at most (Stop ends it). */
+/** User action: a steady tone for 10 s at most (Stop ends it). */
 export const txTune = (freq: number, catPtt: boolean) => invoke<void>("tx_tune", { freq, catPtt });
 /** One line of "Test without transmitting"; ok null: doesn't apply or only advice. */
 export interface CheckItem { id: "output" | "cat" | "mode" | "ptt" | "pttKeyed" | "power" | "vox"; ok: boolean | null; detail: string }
@@ -181,6 +181,8 @@ export const rigPorts = () => invoke<Port[]>("rig_ports");
 /** What "Find the radio" found; each part null when not found. */
 export interface Found { port: string | null; baud: number | null; freqHz: number | null; input: string | null; output: string | null; how: "hub" | "only" | null }
 export const findRadio = (model: number, bauds: number[], claimed: string[]) => invoke<Found>("find_radio", { model, bauds, claimed });
+/** Asks a radio of `model` on `port` at `baud` for its frequency; null when it does not answer. Only reads. */
+export const probePort = (model: number, port: string, baud: number) => invoke<number | null>("probe_port", { model, port, baud });
 /** Live levels of these inputs, as "meter" events ({ id: dB }), until meterStop. */
 export const meterStart = (ids: string[]) => invoke<void>("meter_start", { ids });
 export const meterStop = () => invoke<void>("meter_stop");

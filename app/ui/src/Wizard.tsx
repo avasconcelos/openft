@@ -6,6 +6,7 @@ import { deviceLabel, usedBy } from "./devices";
 import { humanError } from "./errors";
 import { t } from "./i18n";
 import { Select, type Opt } from "./Menu";
+import { TxTest } from "./TxTest";
 import { KITS, kitFor, levelWord, radioFrom, stepsFor, type Draft, type Step } from "./wizard";
 
 const COMMON_BAUDS = [115200, 38400, 19200, 9600, 4800];
@@ -59,6 +60,10 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const [heard, setHeard] = useState<boolean | null>(null);
   const [pickCard, setPickCard] = useState(false);
   const [report, setReport] = useState<string | null>(null);
+  const [passed, setPassed] = useState<boolean | null>(null);
+  const [ports, setPorts] = useState<api.Port[]>([]);
+  /** Choosing the port by hand: the answer of each port tried. */
+  const [byHand, setByHand] = useState<Record<string, "busy" | "no" | number> | null>(null);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -70,6 +75,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
     api.rigModels().then(setModels).catch(() => {});
     api.listInputs().then(setInputs).catch(() => {});
     api.listOutputs().then(setOutputs).catch(() => {});
+    api.rigPorts().then(setPorts).catch(() => {});
   }, []);
 
   const kit = kitFor(d.model);
@@ -96,6 +102,18 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
     }
   };
 
+  const tryPort = async (path: string) => {
+    setByHand((b) => ({ ...b, [path]: "busy" }));
+    const hz = await api.probePort(d.model, path, d.baud).catch(() => null);
+    setByHand((b) => ({ ...b, [path]: hz ?? "no" }));
+    log(`port by hand ${path} @ ${d.baud}: ${hz ?? "no answer"}`);
+    if (hz) {
+      set({ port: path });
+      setFound({ port: path, baud: d.baud, freqHz: hz, input: null, output: null, how: null });
+      setSearch("found");
+    }
+  };
+
   // the cards to show a meter for: the radio's, or all of them while choosing
   const candidates = pickCard || !d.input ? inputs.map((i) => i.id) : [d.input];
   const levels = useMeter(step === "hear" ? candidates : []);
@@ -111,6 +129,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
     step === "model" ? d.model >= 0 :
     step === "find" ? search === "found" :
     step === "hear" ? heard === true && !!d.input :
+    step === "test" ? passed === true :
     true;
   const go = (dir: 1 | -1) => {
     const next = steps[at + dir];
@@ -182,10 +201,36 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
                 <p className="bad">✖ {search === "wrong" ? t("wz.find.wrong") : t("wz.find.none")}</p>
                 {err && <p className="muted">{err}</p>}
                 <div className="acts">
-                  <button type="button" className="btn plain" onClick={onManual}>{t("wz.manual")}</button>
                   <button type="button" className="btn go" onClick={find}>{t("wz.find.again")}</button>
                 </div>
               </>
+            )}
+            {search !== "busy" && search !== "idle" && !byHand && (
+              <button type="button" className="btn plain link" onClick={() => setByHand({})}>{t("wz.find.byHand")}</button>
+            )}
+            {byHand && (
+              <div className="byhand">
+                <div className="field">{t("cat.baud")}
+                  <Select label={t("cat.baud")} value={String(d.baud)} options={[4800, 9600, 19200, 38400, 57600, 115200].map((b): Opt => [String(b), String(b)])}
+                    onChange={(b) => { set({ baud: Number(b) }); setByHand({}); }} />
+                </div>
+                <ul className="cards">
+                  {ports.map((p) => {
+                    const r = byHand[p.path];
+                    return (
+                      <li key={p.path}>
+                        <button type="button" aria-pressed={d.port === p.path && typeof r === "number"} onClick={() => tryPort(p.path)} disabled={r === "busy"}>
+                          <span>{deviceLabel(radios, "cat", p.path, p.name)}</span>
+                          <small className={typeof r === "number" ? "ok" : r === "no" ? "bad" : ""}>
+                            {r === "busy" ? "⏳" : r === "no" ? t("wz.find.noAnswer") : typeof r === "number" ? `✔ ${(r / 1e6).toFixed(3)} MHz` : t("wz.find.try")}
+                          </small>
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {ports.length === 0 && <li className="muted">{t("cat.noPorts")}</li>}
+                </ul>
+              </div>
             )}
           </section>
         )}
@@ -259,6 +304,8 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
           </section>
         )}
 
+        {step === "test" && <TxTest d={d} onPassed={setPassed} goTo={(s) => { setPassed(null); setStep(s); }} />}
+
         {step === "done" && (
           <section>
             <h3>{t("wz.done.q")}</h3>
@@ -267,6 +314,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
               {d.model > 0 && <li className="ok">✔ {t("wz.done.cat", { f: freq })}</li>}
               <li className="ok">✔ {t("wz.done.hear")}</li>
               <li className={d.output ? "ok" : "warn"}>{d.output ? "✔" : "!"} {t(d.output ? "wz.done.out" : "wz.done.noOut")}</li>
+              {passed && <li className="ok">✔ {t("wz.done.tx")}</li>}
             </ul>
             <div className="acts">
               <button type="button" className="btn plain" onClick={copyReport}>{t("wz.report")}</button>

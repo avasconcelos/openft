@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kitFor, levelWord, radioFrom, stepsFor, type Draft } from "./wizard";
+import { kitFor, levelWord, radioFrom, stepsFor, testVerdict, type Draft } from "./wizard";
 
 const draft: Draft = { model: 3073, modelName: "IC-7300", port: "/dev/x", baud: 115200, input: "in", output: "out", ptt: "cat", name: " IC-7300 do Pai " };
 
@@ -11,8 +11,8 @@ describe("radio setup assistant", () => {
   });
 
   it("a radio without CAT skips finding it and choosing how it transmits", () => {
-    expect(stepsFor(3073)).toEqual(["model", "find", "hear", "ptt", "done"]);
-    expect(stepsFor(0)).toEqual(["model", "hear", "done"]);
+    expect(stepsFor(3073)).toEqual(["model", "find", "hear", "ptt", "test", "done"]);
+    expect(stepsFor(0)).toEqual(["model", "hear", "test", "done"]);
   });
 
   it("builds the radio the form would have built", () => {
@@ -26,5 +26,18 @@ describe("radio setup assistant", () => {
     expect(levelWord(20)).toBe("low");
     expect(levelWord(45)).toBe("good");
     expect(levelWord(80)).toBe("high");
+  });
+
+  it("the test transmission stops by itself when something is wrong", () => {
+    const m = { ptt: true, powerW: 5, swr: 1.2, alc: 0.3 };
+    expect(testVerdict(m, 2000, true)).toEqual({ stop: null, warn: null });
+    expect(testVerdict(m, 500, true).stop).toBeNull(); // the radio needs a moment
+    expect(testVerdict({ ...m, swr: 2.5 }, 300, true).stop).toBe("swr"); // at once
+    expect(testVerdict({ ...m, powerW: 40 }, 300, true).stop).toBe("tooMuch"); // at once
+    expect(testVerdict({ ...m, ptt: false }, 2000, true).stop).toBe("noPtt");
+    expect(testVerdict({ ...m, ptt: false }, 2000, false).stop).toBeNull(); // VOX: the radio may not say
+    expect(testVerdict({ ...m, powerW: 0 }, 2000, true).stop).toBe("noPower");
+    expect(testVerdict({ ...m, alc: 0.95 }, 2000, true)).toEqual({ stop: null, warn: "alc" });
+    expect(testVerdict(null, 5000, true)).toEqual({ stop: null, warn: null }); // no meters: the person tells
   });
 });

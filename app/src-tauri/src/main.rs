@@ -609,21 +609,44 @@ async fn find_radio(
     bauds: Vec<u32>,
     claimed: Vec<String>,
 ) -> Result<Found, String> {
-    if state.on_air.load(Ordering::Relaxed) {
-        return Err("openft is transmitting".into());
-    }
-    {
-        // lock order: transmitter, then rig
-        let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
-        let mut slot = state.rig.lock().map_err(|e| e.to_string())?;
-        if let Some(t) = transmitter.as_ref() {
-            t.tx.set_keyer(None);
-        }
-        *slot = None;
-    }
+    free_ports(&state)?;
     tauri::async_runtime::spawn_blocking(move || find_radio_now(model, &bauds, &claimed))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Lets go of the radio openft is using, so its port can be tried. Refused
+/// while transmitting.
+fn free_ports(state: &AppState) -> Result<(), String> {
+    if state.on_air.load(Ordering::Relaxed) {
+        return Err("openft is transmitting".into());
+    }
+    // lock order: transmitter, then rig
+    let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
+    let mut slot = state.rig.lock().map_err(|e| e.to_string())?;
+    if let Some(t) = transmitter.as_ref() {
+        t.tx.set_keyer(None);
+    }
+    *slot = None;
+    Ok(())
+}
+
+/// Asks a radio of `model` on `port` at `baud` for its frequency; None when
+/// it does not answer. Only reads.
+#[tauri::command]
+async fn probe_port(
+    state: State<'_, AppState>,
+    model: u32,
+    port: String,
+    baud: u32,
+) -> Result<Option<u64>, String> {
+    free_ports(&state)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    tauri::async_runtime::spawn_blocking(move || {
+        detect::probe(model, &port, &[baud], deadline).map(|(_, hz)| hz)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 fn find_radio_now(model: u32, bauds: &[u32], claimed: &[String]) -> Found {
@@ -927,6 +950,7 @@ fn main() {
             tx_tune,
             tx_check,
             find_radio,
+            probe_port,
             meter_start,
             meter_stop,
             tx_gain,
