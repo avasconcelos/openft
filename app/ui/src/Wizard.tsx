@@ -230,7 +230,8 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
                 )}
               </>
             )}
-            {d.input && !d.output && (
+            {/* stays visible once chosen, so the choice can be seen and changed */}
+            {d.input && (
               <div className="field">{t("wz.hear.out")}
                 <Select wide label={t("wz.hear.out")} value={d.output} placeholder={t("wz.hear.outPick")}
                   options={outputs.map((o): Opt => [o.id, deviceLabel(radios, "tx", o.id, o.name)])}
