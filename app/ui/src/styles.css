@@ -520,7 +520,8 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard .bad { color:var(--me); }
 .wizard .warn { color:var(--new); }
 .wizard .muted { color:var(--muted); font-size:12px; }
-.wizard .acts { display:flex; justify-content:flex-end; align-items:center; gap:8px; }
+.wizard .acts { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; }
+.wizard .acts > * { flex:none; }
 .wizard .chips { display:flex; flex-wrap:wrap; gap:8px; }
 .wizard .chips button { padding:8px 14px; border:1px solid var(--line); border-radius:20px; background:var(--bg); color:var(--text); cursor:pointer; font:inherit; }
 .wizard .chips button[aria-pressed="true"] { border-color:var(--accent); background:var(--raised); color:var(--accent); }
