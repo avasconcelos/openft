@@ -70,7 +70,8 @@ export function App() {
   // "Your frequency" shows only what came after its last Clear
   const [mineSince, setMineSince] = useState(0);
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
-  const [contacts, setContacts] = useState<api.Contact[]>([]);
+  /** The whole log; null until it has loaded. */
+  const [contacts, setContacts] = useState<api.Contact[] | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   /** What the radio is tuned to (CAT); null without CAT. */
   const [radio, setRadio] = useState<api.RigEvent | null>(null);
@@ -102,7 +103,7 @@ export function App() {
       call: q.dx, grid: q.grid ?? null, band: onBand, freqHz: dialHz + q.freq, mode: "FT8",
       rstSent: q.report, rstRcvd: q.rcvd, startMs: q.startMs ?? now, endMs: now,
       myCall: settings.callsign, myGrid: settings.grid,
-    }).then((c) => setContacts((l) => [...l, c])).catch((err) => setTxError(t("log.saveFailed", { err: String(err) })));
+    }).then((c) => setContacts((l) => [...(l ?? []), c])).catch((err) => setTxError(t("log.saveFailed", { err: String(err) })));
   };
   const finishRef = useRef(finish);
   finishRef.current = finish;
@@ -168,7 +169,7 @@ export function App() {
         }
       }),
     ];
-    api.getLog().then(setContacts).catch(() => {});
+    api.getLog().then(setContacts).catch(() => setContacts([]));
     api.getSettings().then((s) => {
       setSettings(s);
       if (s.callsign && usable(s)) connectRadio(s.radios.find((r) => r.id === s.active)!);
@@ -305,7 +306,7 @@ export function App() {
             <button className="ghost" onClick={() => setMineSince(Date.now())}>{t("pane.clear")}</button>
           </header>
           <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
-          <Contacts list={contacts.filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
+          <Contacts list={(contacts ?? []).filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={setTxHz} power={power} onPower={(v) => {
           setPower(v);

@@ -266,22 +266,29 @@ fn save_log(app: AppHandle, contacts: Vec<log::Contact>) -> Result<Vec<log::Cont
     Ok(contacts)
 }
 
-#[derive(Serialize)]
-struct Imported {
-    added: usize,
-    skipped: usize,
-}
-
 /// Adds the contacts of the ADIF file at `path` that are not logged yet.
 #[tauri::command]
-fn import_log(app: AppHandle, path: PathBuf) -> Result<Imported, String> {
+fn import_log(app: AppHandle, path: PathBuf) -> Result<log::ImportReport, String> {
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&bytes);
-    let (added, skipped) = log::import(&log_path(&app)?, &text).map_err(|e| e.to_string())?;
-    if added + skipped == 0 {
-        return Err("Não achei contatos nesse arquivo. Ele é um ADIF (.adi)?".into());
-    }
-    Ok(Imported { added, skipped })
+    log::import(&log_path(&app)?, &text).map_err(|e| e.to_string())
+}
+
+/// Empties the log after copying it to a dated file; returns that file.
+#[tauri::command]
+fn clear_log(app: AppHandle) -> Result<Option<PathBuf>, String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis() as i64;
+    log::clear(&log_path(&app)?, now).map_err(|e| e.to_string())
+}
+
+/// Writes some contacts (filtered or selected by the user) to `path`.
+#[tauri::command]
+fn export_contacts(path: PathBuf, contacts: Vec<log::Contact>) -> Result<usize, String> {
+    log::export(&path, &contacts).map_err(|e| e.to_string())?;
+    Ok(contacts.len())
 }
 
 /// Copies the log to `path` (chosen by the user).
@@ -344,6 +351,8 @@ fn main() {
             export_log,
             save_log,
             import_log,
+            export_contacts,
+            clear_log,
             rig_models,
             rig_ports,
             rig_connect,

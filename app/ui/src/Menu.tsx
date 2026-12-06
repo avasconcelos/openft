@@ -40,3 +40,13 @@ export function Menu({ label, items, align = "right", className = "ghost", title
     </div>
   );
 }
+
+/** A themed drop-down choice (native select popups ignore the theme). */
+export function Select({ value, options, onChange, label }: { value: string; options: [value: string, text: string][]; onChange: (v: string) => void; label: string }) {
+  const current = options.find(([v]) => v === value)?.[1] ?? value;
+  return (
+    <Menu align="left" className="pick select" title={label}
+      label={<><span className="cur">{current}</span><span className="chev" aria-hidden>▾</span></>}
+      items={options.map(([v, text]): Item => [text, () => onChange(v), v === value])} />
+  );
+}
