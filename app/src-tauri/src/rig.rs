@@ -422,12 +422,18 @@ mod tests {
         let freq = Arc::new(Mutex::new(21_074_000u64));
         let ptt = Arc::new(AtomicBool::new(false));
         let power = Arc::new(Mutex::new(String::from("1.000")));
+        let att = Arc::new(Mutex::new(String::from("0")));
         let log = seen.clone();
         std::thread::spawn(move || {
             // one thread per client, like rigctld
             for s in listener.incoming().flatten() {
-                let (freq, log, ptt, power) =
-                    (freq.clone(), log.clone(), ptt.clone(), power.clone());
+                let (freq, log, ptt, power, att) = (
+                    freq.clone(),
+                    log.clone(),
+                    ptt.clone(),
+                    power.clone(),
+                    att.clone(),
+                );
                 std::thread::spawn(move || {
                     let mut w = s.try_clone().unwrap();
                     for line in BufReader::new(s).lines().map_while(Result::ok) {
@@ -454,6 +460,12 @@ mod tests {
                             ["l", "RFPOWER_METER_WATTS"] => "48.000000\n".into(),
                             ["l", "SWR"] => "1.200000\n".into(),
                             ["l", "RFPOWER"] => format!("{}\n", power.lock().unwrap()),
+                            ["l", "ATT"] => format!("{}\n", att.lock().unwrap()),
+                            ["L", "ATT", v] => {
+                                log.lock().unwrap().push(line.clone());
+                                *att.lock().unwrap() = v.to_string();
+                                "RPRT 0\n".into()
+                            }
                             ["L", "RFPOWER", v] => {
                                 log.lock().unwrap().push(line.clone());
                                 *power.lock().unwrap() = v.to_string();
@@ -593,6 +605,19 @@ mod tests {
             *seen.lock().unwrap(),
             ["L RFPOWER 0.100", "L RFPOWER 1.000"],
             "back to the old power once off the air"
+        );
+    }
+
+    #[test]
+    fn the_attenuator_is_put_back_even_when_measuring_fails() {
+        let (addr, seen) = fake_rigctld_seen();
+        let mut rig = Rig::connect(&addr).unwrap();
+        let r: Result<(), String> =
+            crate::detect::with_attenuator(&mut rig, || Err("the sound card went away".into()));
+        assert_eq!(r, Err("the sound card went away".into()));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["L ATT 20.000".to_string(), "L ATT 0.000".to_string()]
         );
     }
 

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod applog;
+mod detect;
 mod diag;
 mod log;
 mod omlog;
@@ -570,6 +571,128 @@ fn rig_connect(
     Ok(Some(first))
 }
 
+/// What "Find the radio" found; each part None when not found.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Found {
+    port: Option<String>,
+    baud: Option<u32>,
+    freq_hz: Option<u64>,
+    input: Option<String>,
+    output: Option<String>,
+    how: Option<detect::How>,
+}
+
+/// Finds the CAT port and the sound card of a radio of `model`, without
+/// unplugging anything and without transmitting. Disconnects the radio
+/// openft is using first, so its port can be tried too. `claimed`: inputs
+/// other radios already use.
+#[tauri::command]
+async fn find_radio(
+    state: State<'_, AppState>,
+    model: u32,
+    bauds: Vec<u32>,
+    claimed: Vec<String>,
+) -> Result<Found, String> {
+    if state.on_air.load(Ordering::Relaxed) {
+        return Err("openft is transmitting".into());
+    }
+    {
+        // lock order: transmitter, then rig
+        let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
+        let mut slot = state.rig.lock().map_err(|e| e.to_string())?;
+        if let Some(t) = transmitter.as_ref() {
+            t.tx.set_keyer(None);
+        }
+        *slot = None;
+    }
+    tauri::async_runtime::spawn_blocking(move || find_radio_now(model, &bauds, &claimed))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn find_radio_now(model: u32, bauds: &[u32], claimed: &[String]) -> Found {
+    applog::line("detect", &format!("model {model} bauds {bauds:?}"));
+    // each serial device once, under its best name (udev links come first)
+    let mut seen = std::collections::HashSet::new();
+    let ports: Vec<openft_rig::Port> = openft_rig::ports()
+        .into_iter()
+        .filter(|p| {
+            seen.insert(std::fs::canonicalize(&p.path).unwrap_or_else(|_| p.path.clone().into()))
+        })
+        .collect();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let tries: Vec<_> = ports
+        .into_iter()
+        .map(|p| {
+            let bauds = bauds.to_vec();
+            std::thread::spawn(move || (detect::probe(model, &p.path, &bauds, deadline), p))
+        })
+        .collect();
+    let cat = tries
+        .into_iter()
+        .filter_map(|t| t.join().ok())
+        .find_map(|(r, p)| r.map(|(baud, hz)| (p, baud, hz)));
+    let devs = |list: Result<Vec<openft_audio::InputDevice>, _>| -> Vec<detect::Dev> {
+        list.unwrap_or_default()
+            .into_iter()
+            .map(|d| detect::Dev {
+                id: d.id,
+                usb: d.usb_path,
+            })
+            .collect()
+    };
+    let inputs = devs(openft_audio::list_inputs(false));
+    let outputs = devs(openft_audio::list_outputs(false));
+    let cat_usb = cat.as_ref().and_then(|(p, _, _)| p.usb.clone());
+    let mut pick = detect::pick_audio(cat_usb.as_deref(), &inputs, claimed);
+    if let (None, Some((p, baud, _))) = (&pick, &cat) {
+        let free: Vec<String> = inputs
+            .iter()
+            .filter(|d| d.usb.is_some() && !claimed.contains(&d.id))
+            .map(|d| d.id.clone())
+            .collect();
+        if free.len() > 1 {
+            let by_att = (|| -> Result<Option<String>, String> {
+                let d =
+                    openft_rig::Rigctld::start(model, &p.path, *baud).map_err(|e| e.to_string())?;
+                let mut rig = openft_rig::Rig::connect(&d.addr()).map_err(|e| e.to_string())?;
+                let before = detect::levels(&free, 1.0);
+                let after = detect::with_attenuator(&mut rig, || {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    Ok(detect::levels(&free, 1.0))
+                })?;
+                applog::line("detect", &format!("levels {before:?} -> {after:?}"));
+                Ok(detect::changed(&before, &after))
+            })();
+            applog::line("detect", &format!("by attenuator: {by_att:?}"));
+            if let Ok(Some(id)) = by_att {
+                pick = Some((id, detect::How::Att));
+            }
+        }
+    }
+    let input_usb = pick
+        .as_ref()
+        .and_then(|(id, _)| inputs.iter().find(|d| &d.id == id))
+        .and_then(|d| d.usb.clone());
+    let found = Found {
+        port: cat.as_ref().map(|(p, _, _)| p.path.clone()),
+        baud: cat.as_ref().map(|(_, b, _)| *b),
+        freq_hz: cat.as_ref().map(|(_, _, hz)| *hz),
+        output: input_usb.and_then(|k| detect::output_for(&k, &outputs)),
+        how: pick.as_ref().map(|(_, h)| *h),
+        input: pick.map(|(id, _)| id),
+    };
+    applog::line(
+        "detect",
+        &format!(
+            "found port {:?} baud {:?} input {:?} output {:?} how {:?}",
+            found.port, found.baud, found.input, found.output, found.how
+        ),
+    );
+    found
+}
+
 /// Tunes the radio. Does not transmit.
 #[tauri::command]
 fn rig_set_freq(state: State<AppState>, hz: u64) -> Result<(), String> {
@@ -813,6 +936,7 @@ fn main() {
             tx_halt,
             tx_tune,
             tx_check,
+            find_radio,
             tx_gain,
             log_contact,
             get_log,
