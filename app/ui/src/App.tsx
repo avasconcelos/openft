@@ -337,17 +337,16 @@ export function App() {
             label={<>{radioName(active ?? settings.radios[0], Math.max(0, settings.radios.indexOf(active ?? settings.radios[0])))}<span className="chev" aria-hidden>▾</span></>}
             items={[...settings.radios.map((r, i): Item => [radioName(r, i), () => switchRadio(r.id), r.id === settings.active]), "-", [t("radio.manage"), () => switchRadio("manage")]]} />
         )}
+        <div className="seg modes" role="group" aria-label={t("radio.ftMode")}>
+          {(["FT8", "FT4"] as const).map((m) => <button key={m} aria-pressed={m === mode} onClick={() => chooseMode(m)}>{m}</button>)}
+        </div>
         </div>
         <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
           {tuned && <span className="mono freq">{formatHz(tuned.freqHz)}</span>}
           {radio?.kind === "lost" && <span className="freq">{t("radio.lost")}</span>}
           <Menu align="center" className="pick band" title={t("radio.band")}
-            label={<>{onBand || t("radio.offBand")}<span className="mode">{mode}</span><span className="chev" aria-hidden>▾</span></>}
-            items={[
-              ...(["FT8", "FT4"] as const).map((m): Item => [m, () => chooseMode(m), m === mode]),
-              "-",
-              ...bandsFor(mode).map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand]),
-            ]} />
+            label={<>{onBand || t("radio.offBand")}<span className="chev" aria-hidden>▾</span></>}
+            items={bandsFor(mode).map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand])} />
         </div>
         <div className="side end">
         <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
