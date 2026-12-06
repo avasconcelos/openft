@@ -55,7 +55,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const [models, setModels] = useState<{ id: number; maker: string; name: string }[]>([]);
   const [inputs, setInputs] = useState<api.Input[]>([]);
   const [outputs, setOutputs] = useState<api.Input[]>([]);
-  const [search, setSearch] = useState<"idle" | "busy" | "found" | "wrong" | "none">("idle");
+  const [search, setSearch] = useState<"idle" | "busy" | "found" | "none" | "silent">("idle");
   const [found, setFound] = useState<api.Found | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [pickCard, setPickCard] = useState(false);
@@ -63,8 +63,8 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const [shown, setShown] = useState<{ text: string; path: string } | null>(null);
   const [passed, setPassed] = useState<boolean | null>(null);
   const [ports, setPorts] = useState<api.Port[]>([]);
-  /** Choosing the port by hand: the answer of each port tried. */
-  const [byHand, setByHand] = useState<Record<string, "busy" | "no" | number> | null>(null);
+  /** A port or speed chosen by hand is being tested. */
+  const [testing, setTesting] = useState(false);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".reportback") && onClose();
@@ -90,6 +90,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
 
   const find = async () => {
     setSearch("busy"); setErr(null);
+    api.rigPorts().then(setPorts).catch(() => {});
     const claimed = radios.map((r) => r.input).filter(Boolean);
     try {
       const f = await api.findRadio(d.model, bauds(d.baud), claimed);
@@ -103,16 +104,18 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
     }
   };
 
-  const tryPort = async (path: string) => {
-    setByHand((b) => ({ ...b, [path]: "busy" }));
-    const hz = await api.probePort(d.model, path, d.baud).catch(() => null);
-    setByHand((b) => ({ ...b, [path]: hz ?? "no" }));
-    log(`port by hand ${path} @ ${d.baud}: ${hz ?? "no answer"}`);
+  // a port or speed changed by hand is tested at once, reading the frequency only
+  const tryPort = async (port: string, baud: number) => {
+    set({ port, baud });
+    if (!port) return;
+    setTesting(true); setErr(null);
+    const hz = await api.probePort(d.model, port, baud).catch(() => null);
+    setTesting(false);
+    log(`port by hand ${port} @ ${baud}: ${hz ?? "no answer"}`);
     if (hz) {
-      set({ port: path });
-      setFound({ port: path, baud: d.baud, freqHz: hz, input: null, output: null, how: null });
+      setFound({ port, baud, freqHz: hz, input: null, output: null, how: null });
       setSearch("found");
-    }
+    } else setSearch("silent");
   };
 
   // the cards to show a meter for: the radio's, or all of them while choosing
@@ -192,46 +195,27 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
             <p className="explain">{t("wz.find.text")}</p>
             {search === "idle" && <button type="button" className="btn go" onClick={find}>{t("wz.find.go")}</button>}
             {search === "busy" && <p>⏳ {t("wz.find.busy", { r: d.modelName })}</p>}
-            {search === "found" && <p className="ok">✔ {t("wz.find.found", { r: d.modelName, f: freq })}</p>}
-            {search === "found" && (
-              <div className="acts">
-                <button type="button" className="btn plain" onClick={() => { setSearch("wrong"); log("find: not this one"); }}>{t("wz.find.notIt")}</button>
-              </div>
-            )}
-            {(search === "none" || search === "wrong") && (
-              <>
-                <p className="bad">✖ {search === "wrong" ? t("wz.find.wrong") : t("wz.find.none")}</p>
-                {err && <p className="muted">{err}</p>}
-                <div className="acts">
-                  <button type="button" className="btn go" onClick={find}>{t("wz.find.again")}</button>
+            {search === "found" && !testing && <p className="ok">✔ {t("wz.find.found", { r: d.modelName, f: freq })}</p>}
+            {search === "none" && !testing && <p className="bad">✖ {t("wz.find.none")}</p>}
+            {search === "silent" && !testing && <p className="bad">✖ {t("wz.find.silent")}</p>}
+            {testing && <p>⏳ {t("wz.find.testing")}</p>}
+            {err && <p className="muted">{err}</p>}
+            {search !== "idle" && search !== "busy" && (
+              <div className="portpick">
+                <div className="field">{t("cat.port")}
+                  <Select wide label={t("cat.port")} value={d.port}
+                    options={[...(d.port ? [] : [["", t("wz.find.pick")] as Opt]), ...ports.map((p): Opt => [p.path, deviceLabel(radios, "cat", p.path, p.name)])]}
+                    onChange={(p) => tryPort(p, d.baud)} />
                 </div>
-              </>
-            )}
-            {search !== "busy" && search !== "idle" && !byHand && (
-              <button type="button" className="btn plain link" onClick={() => setByHand({})}>{t("wz.find.byHand")}</button>
-            )}
-            {byHand && (
-              <div className="byhand">
                 <div className="field">{t("cat.baud")}
                   <Select label={t("cat.baud")} value={String(d.baud)} options={[4800, 9600, 19200, 38400, 57600, 115200].map((b): Opt => [String(b), String(b)])}
-                    onChange={(b) => { set({ baud: Number(b) }); setByHand({}); }} />
+                    onChange={(b) => tryPort(d.port, Number(b))} />
                 </div>
-                <ul className="cards">
-                  {ports.map((p) => {
-                    const r = byHand[p.path];
-                    return (
-                      <li key={p.path}>
-                        <button type="button" aria-pressed={d.port === p.path && typeof r === "number"} onClick={() => tryPort(p.path)} disabled={r === "busy"}>
-                          <span>{deviceLabel(radios, "cat", p.path, p.name)}</span>
-                          <small className={typeof r === "number" ? "ok" : r === "no" ? "bad" : ""}>
-                            {r === "busy" ? "⏳" : r === "no" ? t("wz.find.noAnswer") : typeof r === "number" ? `✔ ${(r / 1e6).toFixed(3)} MHz` : t("wz.find.try")}
-                          </small>
-                        </button>
-                      </li>
-                    );
-                  })}
-                  {ports.length === 0 && <li className="muted">{t("cat.noPorts")}</li>}
-                </ul>
+              </div>
+            )}
+            {(search === "none" || search === "silent") && !testing && (
+              <div className="acts">
+                <button type="button" className="btn go" onClick={find}>{t("wz.find.again")}</button>
               </div>
             )}
           </section>

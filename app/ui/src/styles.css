@@ -549,7 +549,6 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard .meters dt { color:var(--muted); }
 .wizard .meters dd { margin:0; }
 .wizard .danger { padding:14px; border-radius:8px; background:var(--me); color:#fff; font-weight:700; font-size:16px; }
-.wizard .byhand { display:grid; gap:10px; }
 .wizard .cards small.ok { color:var(--cq); }
 .wizard .cards small.bad { color:var(--me); }
 
@@ -574,3 +573,4 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard details.checks summary { cursor:pointer; color:var(--cq); list-style:none; }
 .wizard details.checks summary::after { content:" ▾"; color:var(--muted); font-size:11px; }
 .wizard details.checks[open] summary::after { content:" ▴"; }
+.wizard .portpick { display:grid; grid-template-columns:1fr 160px; gap:12px; max-width:560px; }
