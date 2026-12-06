@@ -4,6 +4,7 @@ import * as api from "./api";
 import { humanError } from "./errors";
 import { t } from "./i18n";
 import { NO_RIG } from "./Rig";
+import { Choices, type Choice } from "./Choices";
 import { checkRows, type Row } from "./TxCheck";
 import { radioFrom, testVerdict, type Draft, type Step, type StopWhy } from "./wizard";
 
@@ -104,14 +105,31 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
   const retry = () => { setPhase("ready"); setFail(null); setLowered(false); };
 
   const bad = rows.some((r) => r.ok === false);
+  const row = (r: Row) => <li key={r.id} className={r.ok === true ? "ok" : r.ok === false ? "bad" : "warn"}>{r.ok === true ? "✔" : r.ok === false ? "✖" : "!"} {r.text}</li>;
+  // the ways back that fit this failure
+  const cat = d.model > 0;
+  const paths: Choice[] = [
+    ...((fail === "noPtt" || fail === "notSeen") && cat ? [
+      { title: t("wz.test.toPtt"), note: t("wz.test.toPttNote"), onClick: () => goTo("ptt") },
+      { title: t("wz.test.toPort"), note: t("wz.test.toPortNote"), onClick: () => goTo("find") },
+    ] : []),
+    ...(fail === "noPower" || fail === "notSeen" ? [{ title: t("wz.test.toOutput"), note: t("wz.test.toOutputNote"), onClick: () => goTo("hear") }] : []),
+  ];
   return (
     <section>
       <h3>{t("wz.test.q")}</h3>
       {phase === "checking" && <p>⏳ {t("wz.test.checking")}</p>}
       {phase !== "checking" && phase !== "onAir" && (
-        <ul className="summary">
-          {rows.map((r) => <li key={r.id} className={r.ok === true ? "ok" : r.ok === false ? "bad" : "warn"}>{r.ok === true ? "✔" : r.ok === false ? "✖" : "!"} {r.text}</li>)}
-        </ul>
+        bad ? (
+          <ul className="summary">
+            {[...rows].sort((a, b) => Number(a.ok !== false) - Number(b.ok !== false)).map(row)}
+          </ul>
+        ) : (
+          <details className="checks">
+            <summary>✔ {t("wz.test.checksOk", { n: rows.length })}</summary>
+            <ul className="summary">{rows.map(row)}</ul>
+          </details>
+        )
       )}
 
       {phase === "ready" && (
@@ -154,19 +172,22 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
       {phase === "ok" && <p className="ok">✔ {t("wz.test.ok")}</p>}
 
       {phase === "fail" && fail && (
-        <>
-          {fail === "stillOnAir"
-            ? <p className="danger">{t("wz.test.stop.stillOnAir")}</p>
-            : <p className="bad">✖ {t(`wz.test.stop.${fail}`, { w: detail })}</p>}
-          {fail === "error" && detail && <p className="muted">{detail}</p>}
-          {fail === "notSeen" && detail && <p className="muted">{detail}</p>}
-          <div className="acts">
-            {(fail === "noPtt" || fail === "notSeen") && d.model > 0 && <button type="button" className="btn plain" onClick={() => goTo("ptt")}>{t("wz.test.toPtt")}</button>}
-            {(fail === "noPtt" || fail === "notSeen") && d.model > 0 && <button type="button" className="btn plain" onClick={() => goTo("find")}>{t("wz.test.toPort")}</button>}
-            {(fail === "noPower" || fail === "notSeen") && <button type="button" className="btn plain" onClick={() => goTo("hear")}>{t("wz.test.toOutput")}</button>}
-            {fail !== "stillOnAir" && <button type="button" className="btn go" onClick={retry}>{t("wz.test.retry")}</button>}
-          </div>
-        </>
+        fail === "stillOnAir" ? <p className="danger">{t("wz.test.stop.stillOnAir")}</p> : (
+          <>
+            <div className="problem">
+              <b>✖ {t(`wz.test.title.${fail}`)}</b>
+              <p>{t(`wz.test.stop.${fail}`, { w: detail })}</p>
+              {(fail === "error" || fail === "notSeen") && detail && <p className="muted">{detail}</p>}
+            </div>
+            {paths.length > 0 && (
+              <>
+                <p className="explain">{t("wz.test.whatCheck")}</p>
+                <Choices label={t("wz.test.whatCheck")} items={paths} />
+              </>
+            )}
+            <div className="acts"><button type="button" className="btn go" onClick={retry}>{t("wz.test.retry")}</button></div>
+          </>
+        )
       )}
     </section>
   );
