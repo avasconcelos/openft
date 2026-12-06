@@ -14,8 +14,6 @@ export interface Settings {
   psk: { enabled: boolean };
   /** Sending contacts and decodes to om-logger. */
   omlog: OmlogSettings;
-  /** Names given to sound cards and serial ports, by USB socket. */
-  names: DeviceName[];
 }
 export interface OmlogSettings { enabled: boolean; url: string; key: string }
 /** A program that gets openft's decodes, status and logged contacts. */
@@ -78,8 +76,6 @@ export interface Input {
 }
 /** What a device is to a radio. */
 export type DeviceKind = "rx" | "tx" | "cat";
-/** A name the user gave a sound card or port ("IC-7300 RX"), by USB socket. */
-export interface DeviceName { kind: DeviceKind; usb: string; name: string }
 export interface Port { path: string; name: string; usb: string | null }
 export interface Clock {
   /** null when the clock could not be checked */

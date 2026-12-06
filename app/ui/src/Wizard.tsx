@@ -1,7 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useState } from "react";
 import * as api from "./api";
-import { deviceLabel, withNames } from "./devices";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { deviceLabel, usedBy } from "./devices";
 import { humanError } from "./errors";
 import { t } from "./i18n";
 import { Select, type Opt } from "./Menu";
@@ -38,9 +39,9 @@ function Meter({ db }: { db: number | undefined }) {
  * "New radio": a step-by-step assistant in a modal. Never transmits and
  * never changes the radio's settings. "Set up by hand" leaves for the form.
  */
-export function Wizard({ radios, names, onDone, onManual, onClose }: {
-  radios: api.Radio[]; names: api.DeviceName[];
-  onDone: (radio: Omit<api.Radio, "id">, names: api.DeviceName[]) => void;
+export function Wizard({ radios, onDone, onManual, onClose }: {
+  radios: api.Radio[];
+  onDone: (radio: Omit<api.Radio, "id">) => void;
   onManual: () => void; onClose: () => void;
 }) {
   const [d, setD] = useState<Draft>({ model: -1, modelName: "", port: "", baud: 19200, input: "", output: "", ptt: "cat", name: "" });
@@ -52,7 +53,6 @@ export function Wizard({ radios, names, onDone, onManual, onClose }: {
   const [models, setModels] = useState<{ id: number; maker: string; name: string }[]>([]);
   const [inputs, setInputs] = useState<api.Input[]>([]);
   const [outputs, setOutputs] = useState<api.Input[]>([]);
-  const [ports, setPorts] = useState<api.Port[]>([]);
   const [search, setSearch] = useState<"idle" | "busy" | "found" | "wrong" | "none">("idle");
   const [found, setFound] = useState<api.Found | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -70,7 +70,6 @@ export function Wizard({ radios, names, onDone, onManual, onClose }: {
     api.rigModels().then(setModels).catch(() => {});
     api.listInputs().then(setInputs).catch(() => {});
     api.listOutputs().then(setOutputs).catch(() => {});
-    api.rigPorts().then(setPorts).catch(() => {});
   }, []);
 
   const kit = kitFor(d.model);
@@ -120,15 +119,15 @@ export function Wizard({ radios, names, onDone, onManual, onClose }: {
     setStep(next);
   };
 
-  const finish = () => {
-    const usbOf = (list: { id?: string; path?: string; usb: string | null }[], id: string) =>
-      list.find((x) => (x.id ?? x.path) === id)?.usb ?? null;
-    const named = withNames(names, d.name.trim(), {
-      rx: usbOf(inputs, d.input), tx: usbOf(outputs, d.output), cat: d.model ? usbOf(ports, d.port) : null,
-    });
+  const finish = async () => {
+    // devices another radio uses move to this one only if the user agrees
+    const taken = ([["rx", d.input], ["tx", d.output], ["cat", d.model ? d.port : ""]] as const)
+      .map(([kind, id]) => [kind, usedBy(radios, "", kind, id)] as const)
+      .filter(([, by]) => by);
+    if (taken.length && !(await ask(t("dev.takeAll", { r: [...new Set(taken.map(([, by]) => by))].join(", ") }), { title: t("dev.takeTitle"), kind: "warning", okLabel: t("dev.takeOk"), cancelLabel: t("set.cancel") }))) return;
     log(`done ${JSON.stringify(radioFrom(d, ""))}`);
     const { id: _id, ...radio } = radioFrom(d, "");
-    onDone(radio, named);
+    onDone(radio);
   };
   const copyReport = async () => {
     const summary = `assistant: ${JSON.stringify(radioFrom(d, ""))} heard=${heard}`;
@@ -201,7 +200,7 @@ export function Wizard({ radios, names, onDone, onManual, onClose }: {
                   {inputs.map((i) => (
                     <li key={i.id}>
                       <button type="button" aria-pressed={d.input === i.id} onClick={() => chooseCard(i.id)}>
-                        <span>{deviceLabel(names, "rx", i.usb, i.name)}</span>
+                        <span>{deviceLabel(radios, "rx", i.id, i.name)}</span>
                         <Meter db={levels[i.id]} />
                       </button>
                     </li>
@@ -234,7 +233,7 @@ export function Wizard({ radios, names, onDone, onManual, onClose }: {
             {d.input && !d.output && (
               <div className="field">{t("wz.hear.out")}
                 <Select wide label={t("wz.hear.out")} value={d.output} placeholder={t("wz.hear.outPick")}
-                  options={outputs.map((o): Opt => [o.id, deviceLabel(names, "tx", o.usb, o.name)])}
+                  options={outputs.map((o): Opt => [o.id, deviceLabel(radios, "tx", o.id, o.name)])}
                   onChange={(output) => set({ output })} />
               </div>
             )}
@@ -268,7 +267,6 @@ export function Wizard({ radios, names, onDone, onManual, onClose }: {
               <li className="ok">✔ {t("wz.done.hear")}</li>
               <li className={d.output ? "ok" : "warn"}>{d.output ? "✔" : "!"} {t(d.output ? "wz.done.out" : "wz.done.noOut")}</li>
             </ul>
-            {d.name.trim() && <p className="explain">{t("wz.done.names", { r: d.name.trim() })}</p>}
             <div className="acts">
               <button type="button" className="btn plain" onClick={copyReport}>{t("wz.report")}</button>
               {report && <small>{report}</small>}

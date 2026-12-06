@@ -9,7 +9,7 @@ const FOUND: WsjtxFound = {
   input: "alsa_input.pci-0000_00_1f.3.analog-stereo", output: "alsa_output.pci-0000_00_1f.3.analog-stereo", log: null,
 };
 const EMPTY: Settings = {
-  callsign: "", grid: "", active: "1", share: { targets: [], acceptReplies: false }, psk: { enabled: true }, omlog: { enabled: false, url: "", key: "" }, names: [],
+  callsign: "", grid: "", active: "1", share: { targets: [], acceptReplies: false }, psk: { enabled: true }, omlog: { enabled: false, url: "", key: "" },
   radios: [{ id: "1", name: "", input: "", output: "", rig: { model: 0, port: "", baud: 9600, ptt: "vox" } }],
 };
 

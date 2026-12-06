@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import * as api from "./api";
-import { deviceLabel, usedBy } from "./devices";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { deviceLabel, takeOver, usedBy } from "./devices";
 import { Wizard } from "./Wizard";
-import type { OptExtra } from "./Menu";
 import { LANGS, t, type Key, type Lang } from "./i18n";
 import type { CqPolicy } from "./qso";
 import { Menu, Select } from "./Menu";
@@ -136,11 +136,14 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
 
   const radio = s.radios.find((r) => r.id === editing) ?? s.radios[0];
   const setRadio = (patch: Partial<api.Radio>) => setS({ ...s, radios: s.radios.map((r) => (r.id === radio.id ? { ...r, ...patch } : r)) });
-  const names = s.names ?? [];
-  /** A device as the lists show it: its nickname, its USB socket, and the other radio using it. */
-  const device = (kind: api.DeviceKind, id: string, sysName: string, usb: string | null): [string, OptExtra] => {
-    const by = radio ? usedBy(s.radios, radio.id, kind, id) : null;
-    return [deviceLabel(names, kind, usb, sysName), { warn: by ? t("dev.usedBy", { r: by }) : undefined }];
+  /** A device as the lists show it: its own name, and the radio using it in brackets. */
+  const device = (kind: api.DeviceKind, id: string, sysName: string): [string] => [deviceLabel(s.radios, kind, id, sysName)];
+  /** Picks a device for this radio; one another radio uses is taken from it only if the user agrees. */
+  const pick = async (kind: api.DeviceKind, id: string, rest?: Partial<api.Radio>) => {
+    const by = usedBy(s.radios, radio.id, kind, id);
+    if (by && !(await ask(t(kind === "cat" ? "dev.takePort" : "dev.takeCard", { r: by }), { title: t("dev.takeTitle"), kind: "warning", okLabel: t("dev.takeOk"), cancelLabel: t("set.cancel") }))) return;
+    const radios = takeOver(s.radios, radio.id, kind, id);
+    setS({ ...s, radios: rest ? radios.map((r) => (r.id === radio.id ? { ...r, ...rest, rig: { ...(rest.rig ?? r.rig), port: r.rig.port } } : r)) : radios });
   };
   const add = (from?: api.Radio) => {
     const id = newId();
@@ -149,9 +152,14 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     setEditing(id);
   };
   const [wizard, setWizard] = useState(false);
-  const fromWizard = (r: Omit<api.Radio, "id">, names: api.DeviceName[]) => {
+  const fromWizard = (r: Omit<api.Radio, "id">) => {
     const id = newId();
-    setS({ ...s, radios: [...s.radios, { ...r, id }], names });
+    // the assistant already asked before taking a device from another radio
+    let radios = [...s.radios, { ...r, id }];
+    radios = takeOver(radios, id, "rx", r.input);
+    radios = takeOver(radios, id, "tx", r.output);
+    if (r.rig.port) radios = takeOver(radios, id, "cat", r.rig.port);
+    setS({ ...s, radios });
     setEditing(id);
     setWizard(false);
   };
@@ -224,7 +232,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
           {tab === "radios" && radio && (
             <section>
               {wizard && (
-                <Wizard radios={s.radios} names={s.names ?? []} onDone={fromWizard}
+                <Wizard radios={s.radios} onDone={fromWizard}
                   onManual={() => { setWizard(false); add(); }} onClose={() => setWizard(false)} />
               )}
               <div className="radios">
@@ -237,15 +245,15 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
               </div>
               <label>{t("set.radio.name")}<input value={radio.name} onChange={(e) => setRadio({ name: e.target.value })} placeholder={t("set.radio.namePh")} /></label>
               <div className="field">{t("set.radio.rx")}
-                <Select wide label={t("set.radio.rx")} value={radio.input} onChange={(input) => setRadio({ input })}
-                  placeholder={inputs === null ? t("set.radio.searching") : ""} options={(inputs ?? []).map((d) => [d.id, ...device("rx", d.id, d.name, d.usb)])} />
+                <Select wide label={t("set.radio.rx")} value={radio.input} onChange={(input) => pick("rx", input)}
+                  placeholder={inputs === null ? t("set.radio.searching") : ""} options={(inputs ?? []).map((d) => [d.id, ...device("rx", d.id, d.name)])} />
               </div>
               <div className="field">{t("set.radio.tx")}
-                <Select wide label={t("set.radio.tx")} value={radio.output} onChange={(output) => setRadio({ output })}
-                  options={[["", outputs === null ? t("set.radio.searching") : t("set.radio.noTx")], ...(outputs ?? []).map((d): [string, string, OptExtra] => [d.id, ...device("tx", d.id, d.name, d.usb)])]} />
+                <Select wide label={t("set.radio.tx")} value={radio.output} onChange={(output) => (output ? pick("tx", output) : setRadio({ output }))}
+                  options={[["", outputs === null ? t("set.radio.searching") : t("set.radio.noTx")], ...(outputs ?? []).map((d): [string, string] => [d.id, ...device("tx", d.id, d.name)])]} />
               </div>
-              <RigFields value={radio.rig} onChange={(rig) => setRadio({ rig })}
-                label={(p) => device("cat", p.path, p.name, p.usb)} />
+              <RigFields value={radio.rig} onChange={(rig) => (rig.port && rig.port !== radio.rig.port ? pick("cat", rig.port, { rig }) : setRadio({ rig }))}
+                label={(p) => device("cat", p.path, p.name)} />
               <div className="row-acts">
                 <button type="button" className="btn plain" onClick={() => add(radio)}>{t("set.radio.duplicate")}</button>
                 <button type="button" className="btn plain" onClick={remove} disabled={s.radios.length < 2}>{t("set.radio.delete")}</button>

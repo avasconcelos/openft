@@ -1,39 +1,29 @@
 import { describe, expect, it } from "vitest";
-import type { DeviceName, Radio } from "./api";
-import { deviceLabel, nickname, usedBy, withNames } from "./devices";
+import type { Radio } from "./api";
+import { deviceLabel, takeOver, usedBy } from "./devices";
 
-describe("device names", () => {
-  it("a nickname follows the USB port, not the system name", () => {
-    const names = [{ kind: "rx", usb: "u:3.1", name: "IC-7300 RX" }] as DeviceName[];
-    expect(nickname(names, "rx", "u:3.1")).toBe("IC-7300 RX");
-    expect(nickname(names, "tx", "u:3.1")).toBeNull();
-    expect(nickname(names, "rx", null)).toBeNull();
-  });
+const radios = [
+  { id: "a", name: "IC-7300", input: "in1", output: "out1", rig: { model: 3073, port: "/dev/x", baud: 115200, ptt: "cat" } },
+  { id: "b", name: "G90", input: "in2", output: "out2", rig: { model: 3088, port: "", baud: 19200, ptt: "vox" } },
+] as Radio[];
 
-  it("a named device keeps its real name in brackets", () => {
-    const names = [{ kind: "rx", usb: "u:3.1", name: "IC-7300 RX" }] as DeviceName[];
-    expect(deviceLabel(names, "rx", "u:3.1", "USB Audio CODEC")).toBe("IC-7300 RX (USB Audio CODEC)");
-    expect(deviceLabel(names, "rx", null, "Built-in Audio")).toBe("Built-in Audio");
+describe("which radio uses a device", () => {
+  it("a device shows its own name and, in brackets, the radio using it", () => {
+    expect(deviceLabel(radios, "rx", "in1", "USB Audio CODEC")).toBe("USB Audio CODEC (IC-7300)");
+    expect(deviceLabel(radios, "tx", "out9", "Built-in Audio")).toBe("Built-in Audio");
+    expect(deviceLabel(radios, "cat", "/dev/x", "FTDI")).toBe("FTDI (IC-7300)");
   });
 
   it("used by names the other radio only", () => {
-    const radios = [
-      { id: "a", name: "IC-7300", input: "in1", output: "out1", rig: { port: "/dev/x" } },
-      { id: "b", name: "G90", input: "in2", output: "out1", rig: { port: "" } },
-    ] as Radio[];
     expect(usedBy(radios, "b", "rx", "in1")).toBe("IC-7300");
     expect(usedBy(radios, "a", "rx", "in1")).toBeNull();
-    expect(usedBy(radios, "b", "tx", "out1")).toBe("IC-7300");
-    expect(usedBy(radios, "b", "cat", "/dev/x")).toBe("IC-7300");
     expect(usedBy(radios, "a", "cat", "")).toBeNull();
   });
 
-  it("naming twice replaces, and devices without USB are skipped", () => {
-    let n = withNames([], "IC-7300", { rx: "u:3.1", tx: "u:3.1", cat: null });
-    n = withNames(n, "IC-7300 Pai", { rx: "u:3.1" });
-    expect(n).toEqual([
-      { kind: "tx", usb: "u:3.1", name: "IC-7300 TX" },
-      { kind: "rx", usb: "u:3.1", name: "IC-7300 Pai RX" },
-    ]);
+  it("taking a device over leaves the other radio without it, and a deleted radio frees its devices", () => {
+    const after = takeOver(radios, "b", "rx", "in1");
+    expect(after.map((r) => r.input)).toEqual(["", "in1"]);
+    expect(takeOver(radios, "b", "cat", "/dev/x").map((r) => r.rig.port)).toEqual(["", "/dev/x"]);
+    expect(deviceLabel(radios.filter((r) => r.id !== "a"), "rx", "in1", "USB Audio CODEC")).toBe("USB Audio CODEC");
   });
 });
