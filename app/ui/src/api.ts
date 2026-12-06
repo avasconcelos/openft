@@ -97,14 +97,24 @@ export const startListening = (input: string, mode: "FT8" | "FT4") => invoke<voi
 export type TxEvent =
   | { kind: "queued"; message: string; slotMs: number }
   | { kind: "onAir"; message: string; slotMs: number }
+  | { kind: "tune"; untilMs: number }
   | { kind: "off" }
   /** `why` names an i18n text (tx.halt.*); `detail` is the technical cause, English, maybe empty. */
-  | { kind: "halted"; why: "keyRefused" | "unkeyFailed" | "watchdog" | "badMessage"; detail: string };
+  | { kind: "halted"; why: "keyRefused" | "unkeyFailed" | "watchdog" | "badMessage" | "stillOnAir"; detail: string };
+/** User action: a steady tone for 30 s at most (Stop ends it). */
+export const txTune = (freq: number, catPtt: boolean, fullPower: boolean) => invoke<void>("tx_tune", { freq, catPtt, fullPower });
+/** One line of "Test without transmitting"; ok null: doesn't apply or only advice. */
+export interface CheckItem { id: "output" | "cat" | "mode" | "ptt" | "pttKeyed" | "power" | "vox"; ok: boolean | null; detail: string }
+export const txCheck = (hasCat: boolean, catPtt: boolean) => invoke<CheckItem[]>("tx_check", { hasCat, catPtt });
 
 export const listOutputs = () => invoke<Input[]>("list_outputs");
 export const openOutput = (output: string, gain: number) => invoke<void>("open_output", { output, gain });
 /** User action only: starts transmitting. */
-export const txStart = (message: string, freq: number, even: boolean, mode: "FT8" | "FT4") => invoke<void>("tx_start", { message, freq, even, mode });
+/** `catPtt`: the radio is keyed through CAT, so refuse when CAT is not connected. */
+export const txStart = (message: string, freq: number, even: boolean, mode: "FT8" | "FT4", catPtt: boolean) => invoke<void>("tx_start", { message, freq, even, mode, catPtt });
+/** The diagnostics text, and where it was saved. */
+export const diagnostics = (ui: string) => invoke<[string, string]>("diagnostics", { ui });
+export const logUi = (line: string) => invoke<void>("log_ui", { line }).catch(() => {});
 /** Auto-sequence: changes the message, never starts a transmission. */
 export const txUpdate = (message: string) => invoke<void>("tx_update", { message });
 /** Closes the output to the radio; stops any transmission. */
@@ -155,9 +165,12 @@ export const importLog = (path: string) => invoke<ImportReport>("import_log", { 
 export const clearLog = () => invoke<string | null>("clear_log");
 export const exportContacts = (path: string, contacts: Contact[]) => invoke<number>("export_contacts", { path, contacts });
 
+/** On the air, what the radio itself reports; null where it can't tell. ALC is 0–1. */
+export interface Meters { ptt: boolean | null; powerW: number | null; swr: number | null; alc: number | null }
 export type RigEvent =
   | { kind: "state"; freqHz: number; mode: string }
-  | { kind: "lost"; reason: string };
+  | { kind: "lost"; reason: string }
+  | ({ kind: "meters" } & Meters);
 export const rigModels = () => invoke<{ id: number; maker: string; name: string }[]>("rig_models");
 export const rigPorts = () => invoke<{ path: string; name: string }[]>("rig_ports");
 /** Connects (model 0 disconnects); resolves to the first reading. */

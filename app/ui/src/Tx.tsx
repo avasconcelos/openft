@@ -1,3 +1,4 @@
+import { VSlider } from "./VSlider";
 import type { ReactNode } from "react";
 import { t } from "./i18n";
 import type { Qso } from "./qso";
@@ -16,10 +17,14 @@ interface BarProps {
   onStop: () => void;
   /** Status lights (clock, audio, radio). */
   status: ReactNode;
+  onTune: () => void;
+  canTune: boolean;
+  /** "Test without transmitting". */
+  onCheck: () => void;
 }
 
 /** Footer: what the station is doing, the contact steps, and Call/Stop. */
-export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, status }: BarProps) {
+export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, onTune, canTune, onCheck, status }: BarProps) {
   const active = !!qso && !qso.done;
   const state = active
     ? qso.dx ? t("qso.with", { dx: qso.dx }) : t("qso.cq")
@@ -52,7 +57,11 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
         {active || onAir ? (
           <button className="btn stop" onClick={onStop}>{t("qso.stop")}</button>
         ) : (
-          <button className="btn go" onClick={onCq} disabled={!canCq} title={canCq ? "" : warning ?? ""}>{t("qso.callCq")}</button>
+          <>
+            <button className="btn plain" onClick={onCheck} title={t("chk.hint")}>{t("chk.button")}</button>
+            <button className="btn plain tune" onClick={onTune} disabled={!canTune} title={t("tune.hint")}>{t("tune.button")}</button>
+            <button className="btn go" onClick={onCq} disabled={!canCq} title={canCq ? "" : warning ?? ""}>{t("qso.callCq")}</button>
+          </>
         )}
       </div>
     </footer>
@@ -92,7 +101,7 @@ export function OutputDrawer({ open, onToggle, power, onPower, txHz, onTxHz }: D
         <div className="lv">
           <h3>{t("tx.title")}</h3>
           <div className="gauge">
-            <input className="vert tx" type="range" min={0} max={100} value={power} onChange={(e) => onPower(Number(e.target.value))} aria-label={t("tx.level")} style={{ "--v": `${power}%` } as React.CSSProperties} />
+            <VSlider className="tx" value={power} onChange={onPower} label={t("tx.level")} />
           </div>
           <span className="val">{power}%</span>
           <span className="hint">{t("tx.powerHint")}</span>

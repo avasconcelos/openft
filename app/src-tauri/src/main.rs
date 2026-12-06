@@ -1,6 +1,8 @@
 //! openft desktop app: Tauri shell around the receive pipeline.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod applog;
+mod diag;
 mod log;
 mod omlog;
 mod psk;
@@ -39,6 +41,8 @@ struct AppState {
     listening: Mutex<Option<Listening>>,
     transmitter: Mutex<Option<Transmitter>>,
     rig: Mutex<Option<rig::RigConn>>,
+    /// On the air (transmitting or tuning): the radio's meters are read.
+    on_air: Arc<AtomicBool>,
     /// Other programs (WSJT-X protocol); set up when the app starts.
     share: Mutex<Option<Arc<share::Share>>>,
     psk: Mutex<Option<Arc<psk::Psk>>>,
@@ -130,9 +134,32 @@ fn open_output(
 ) -> Result<(), String> {
     let mut slot = state.transmitter.lock().map_err(|e| e.to_string())?;
     *slot = None; // halts and closes the old one first
-    let playback = Arc::new(openft_audio::Playback::start(&output).map_err(|e| e.to_string())?);
+    let playback = match openft_audio::Playback::start(&output) {
+        Ok(p) => Arc::new(p),
+        Err(e) => {
+            applog::line("audio", &format!("output {output} did not open: {e}"));
+            return Err(e.to_string());
+        }
+    };
     playback.set_gain(gain);
+    applog::line(
+        "audio",
+        &format!(
+            "output {output} open, {} Hz, volume {:.0}%",
+            playback.rate(),
+            gain * 100.0
+        ),
+    );
+    let on_air = state.on_air.clone();
     let emit = Arc::new(move |e: tx::TxEvent| {
+        applog::line("tx", &format!("{e:?}"));
+        match e {
+            tx::TxEvent::OnAir { .. } | tx::TxEvent::Tune { .. } => {
+                on_air.store(true, Ordering::Relaxed)
+            }
+            tx::TxEvent::Off | tx::TxEvent::Halted { .. } => on_air.store(false, Ordering::Relaxed),
+            tx::TxEvent::Queued { .. } => {}
+        }
         let _ = app.emit("tx", e);
     });
     let tx = tx::Tx::new(playback.clone(), emit);
@@ -170,11 +197,142 @@ fn tx_start(
     freq: f32,
     even: bool,
     mode: String,
+    cat_ptt: bool,
 ) -> Result<(), String> {
     let mode: Mode = mode
         .parse()
         .map_err(|e: openft_core::ParseModeError| e.to_string())?;
-    with_tx(&state, |t| t.tx.start(&message, freq, even, mode))
+    applog::line(
+        "tx",
+        &format!("start \"{message}\" {freq:.0} Hz {mode:?} even={even} cat_ptt={cat_ptt}"),
+    );
+    with_tx(&state, |t| {
+        // without its CAT connection the radio would never key: refuse
+        // rather than play audio into a radio that stays on receive
+        if cat_ptt && !t.tx.has_keyer() {
+            applog::line("tx", "refused: PTT through CAT, but CAT is not connected");
+            return Err("PTT is set to CAT, but the radio is not connected".to_string());
+        }
+        t.tx.start(&message, freq, even, mode);
+        Ok(())
+    })?
+}
+
+/// User action: a steady tone on the transmit frequency, to set the ALC and
+/// check the SWR; ends by itself after 30 s, or with Stop.
+/// One line of "Test without transmitting". `ok`: None when it doesn't apply
+/// or is only advice.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckItem {
+    id: &'static str,
+    ok: Option<bool>,
+    detail: String,
+}
+
+/// "Test without transmitting": everything that can be checked with the
+/// radio on receive. Never keys it and never plays audio.
+#[tauri::command]
+async fn tx_check(
+    state: State<'_, AppState>,
+    has_cat: bool,
+    cat_ptt: bool,
+) -> Result<Vec<CheckItem>, String> {
+    let mut out = Vec::new();
+    // lock order: transmitter, then rig
+    let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
+    let rig = state.rig.lock().map_err(|e| e.to_string())?;
+    let item = |id, ok, detail: String| CheckItem { id, ok, detail };
+    out.push(match transmitter.as_ref() {
+        Some(t) => item("output", Some(true), format!("{} Hz", t.playback.rate())),
+        None => item("output", Some(false), String::new()),
+    });
+    match (has_cat, rig.as_ref()) {
+        (false, _) => out.push(item("cat", None, String::new())),
+        (true, None) => out.push(item("cat", Some(false), String::new())),
+        (true, Some(conn)) => {
+            let (reading, ptt, power) = conn.check();
+            match reading {
+                Ok(rig::RigEvent::State { freq_hz, mode }) => {
+                    out.push(item("cat", Some(true), format!("{freq_hz} Hz, {mode}")));
+                    let data = mode.starts_with("PKT");
+                    out.push(item("mode", data.then_some(true), mode));
+                }
+                Ok(other) => out.push(item("cat", Some(false), format!("{other:?}"))),
+                Err(e) => out.push(item("cat", Some(false), e.to_string())),
+            }
+            if cat_ptt {
+                out.push(match ptt {
+                    Ok(Some(true)) => item("pttKeyed", Some(false), String::new()),
+                    Ok(_) => item("ptt", Some(conn.keyer().is_some()), String::new()),
+                    Err(e) => item("ptt", Some(false), e.to_string()),
+                });
+            }
+            out.push(item(
+                "power",
+                power.map(|_| true),
+                power
+                    .map(|p| format!("{:.0}", p * 100.0))
+                    .unwrap_or_default(),
+            ));
+        }
+    }
+    if !cat_ptt {
+        out.push(item("vox", None, String::new()));
+    }
+    applog::line(
+        "check",
+        &out.iter()
+            .map(|i| format!("{}={:?} {}", i.id, i.ok, i.detail))
+            .collect::<Vec<_>>()
+            .join(" | "),
+    );
+    Ok(out)
+}
+
+/// The power a tune uses, as a fraction of the radio's maximum.
+const TUNE_POWER: f32 = 0.1;
+
+/// User action: a steady tone on the transmit frequency, to set the ALC and
+/// check the SWR, at low power; ends by itself after 30 s, or with Stop.
+/// When the radio won't let openft lower its power, it refuses unless
+/// `full_power` (the operator agreed).
+#[tauri::command]
+fn tx_tune(
+    state: State<AppState>,
+    freq: f32,
+    cat_ptt: bool,
+    full_power: bool,
+) -> Result<(), String> {
+    applog::line(
+        "tx",
+        &format!("tune {freq:.0} Hz cat_ptt={cat_ptt} full_power={full_power}"),
+    );
+    // lock order: transmitter, then rig
+    let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
+    let t = transmitter
+        .as_ref()
+        .ok_or("the audio output to the radio is not open")?;
+    if cat_ptt && !t.tx.has_keyer() {
+        applog::line("tx", "refused: PTT through CAT, but CAT is not connected");
+        return Err("PTT is set to CAT, but the radio is not connected".to_string());
+    }
+    // on the air from here, so the old power is only put back after the tune
+    state.on_air.store(true, Ordering::Relaxed);
+    let lowered = state
+        .rig
+        .lock()
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        .map(|r| r.lower_power(TUNE_POWER));
+    let low = matches!(lowered, Some(Ok(true)));
+    applog::line("tx", &format!("tune power lowered: {lowered:?}"));
+    if !low && !full_power {
+        state.on_air.store(false, Ordering::Relaxed);
+        return Err("the radio does not let openft lower its power".to_string());
+    }
+    t.tx.tune(freq);
+    Ok(())
 }
 
 /// Auto-sequence: change the message being sent. Never starts a transmission.
@@ -187,7 +345,14 @@ fn tx_update(state: State<AppState>, message: String) -> Result<(), String> {
 // async: runs off the main thread, so the screen never freezes while the
 // radio is being taken off the air
 async fn tx_halt(state: State<'_, AppState>) -> Result<(), String> {
-    with_tx(&state, |t| t.tx.halt())
+    let t0 = std::time::Instant::now();
+    applog::line("tx", "stop");
+    let r = with_tx(&state, |t| t.tx.halt());
+    applog::line(
+        "tx",
+        &format!("stop done in {} ms", t0.elapsed().as_millis()),
+    );
+    r
 }
 
 #[tauri::command]
@@ -283,6 +448,27 @@ struct ModelOut {
 }
 
 /// Radio models Hamlib knows.
+/// Everything that helps tell what went wrong; also saved next to the log.
+/// Runs off the main thread: listing devices and asking rigctld take a moment.
+#[tauri::command]
+async fn diagnostics(app: AppHandle, ui: String) -> Result<(String, String), String> {
+    let settings = settings::load(&settings_path(&app)?);
+    let text = diag::report(&settings, &ui);
+    let path = app
+        .path()
+        .app_log_dir()
+        .map_err(|e| e.to_string())?
+        .join("diagnostics.txt");
+    std::fs::write(&path, &text).map_err(|e| e.to_string())?;
+    Ok((text, path.display().to_string()))
+}
+
+/// A line from the screen for the log (e.g. how late decodes showed).
+#[tauri::command]
+fn log_ui(line: String) {
+    applog::line("screen", &line);
+}
+
 /// om-ingestion's settings on this computer, to take over from it.
 #[tauri::command]
 async fn find_om_ingestion(app: AppHandle) -> Option<omlog::IngestionFound> {
@@ -350,10 +536,28 @@ fn rig_connect(
     if rig.model == 0 {
         return Ok(None);
     }
+    applog::line(
+        "rig",
+        &format!(
+            "connect model {} port {} baud {} ptt {:?}",
+            rig.model, rig.port, rig.baud, rig.ptt
+        ),
+    );
+    let lost = AtomicBool::new(false);
     let emit = Arc::new(move |e: rig::RigEvent| {
+        // the radio is read every second: log only the changes
+        let now_lost = matches!(e, rig::RigEvent::Lost { .. });
+        if now_lost != lost.swap(now_lost, Ordering::Relaxed) {
+            applog::line("rig", &format!("{e:?}"));
+        }
         let _ = app.emit("rig", e);
     });
-    let (conn, first) = rig::RigConn::open(&rig, emit).map_err(|e| e.to_string())?;
+    let (conn, first) =
+        rig::RigConn::open_watched(&rig, emit, state.on_air.clone()).map_err(|e| {
+            applog::line("rig", &format!("connect failed: {e}"));
+            e.to_string()
+        })?;
+    applog::line("rig", &format!("connected: {first:?}"));
     if let Some(t) = transmitter.as_ref() {
         t.tx.set_keyer(conn.keyer());
     }
@@ -544,6 +748,18 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .manage(AppState::default())
         .setup(|app| {
+            if let Ok(dir) = app.path().app_log_dir() {
+                applog::init(&dir);
+            }
+            applog::line(
+                "start",
+                &format!(
+                    "openft {} on {} {}",
+                    env!("CARGO_PKG_VERSION"),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH
+                ),
+            );
             let handle = app.handle().clone();
             let emit = Arc::new(move |r: share::Request| {
                 let _ = handle.emit("share", r);
@@ -590,6 +806,8 @@ fn main() {
             tx_start,
             tx_update,
             tx_halt,
+            tx_tune,
+            tx_check,
             tx_gain,
             log_contact,
             get_log,
@@ -597,6 +815,8 @@ fn main() {
             change_log,
             find_wsjtx,
             find_om_ingestion,
+            diagnostics,
+            log_ui,
             import_log,
             export_contacts,
             clear_log,

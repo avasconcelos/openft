@@ -77,14 +77,18 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
       {test && <span className={test.ok ? "ok" : "err"}>{test.text}</span>}
       {value.model > 0 && (
         <div className="field">{t("cat.ptt")}
-          <div className="seg" role="group" aria-label={t("cat.ptt")}>
-            <button type="button" aria-pressed={ptt === "vox"} onClick={() => set({ ptt: "vox" })}>{t("cat.ptt.audio")}</button>
-            <button type="button" aria-pressed={ptt === "cat"} onClick={() => set({ ptt: "cat" })}>{t("cat.ptt.cat")}</button>
-            {/* coming later: kept here so it is not forgotten */}
-            <button type="button" className="soon" disabled data-tip={t("cat.ptt.soon")}>{t("cat.ptt.serial")}</button>
-            <button type="button" className="soon" disabled data-tip={t("cat.ptt.soon")}>flrig</button>
+          <div className="pttpick" role="radiogroup" aria-label={t("cat.ptt")}>
+            {(["cat", "vox"] as const).map((p) => (
+              <label key={p} className={ptt === p ? "on" : ""}>
+                <input type="radio" name="ptt" checked={ptt === p} onChange={() => set({ ptt: p })} />
+                <span>
+                  <b>{t(p === "cat" ? "cat.ptt.cat" : "cat.ptt.audio")}</b>
+                  {p === "cat" && <em>{t("cat.ptt.recommended")}</em>}
+                  <small>{t(p === "cat" ? "cat.ptt.catHint" : "cat.ptt.audioHint")}</small>
+                </span>
+              </label>
+            ))}
           </div>
-          <small>{ptt === "cat" ? t("cat.ptt.catHint") : t("cat.ptt.audioHint")}</small>
         </div>
       )}
       {value.model > 0 && <p>{t("cat.note")}</p>}

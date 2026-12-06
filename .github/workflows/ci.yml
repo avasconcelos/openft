@@ -24,6 +24,10 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
           libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          libhamlib-utils
+      # Hamlib's dummy radio (rigctld -m 1) runs the transmit-chain test
+      - if: runner.os == 'macOS'
+        run: brew install hamlib
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*

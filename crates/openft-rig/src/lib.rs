@@ -238,6 +238,21 @@ impl Rig {
         }
     }
 
+    /// A meter or level ("RFPOWER_METER_WATTS", "SWR", "ALC"...), as Hamlib
+    /// reports it; `None` when the radio or Hamlib can't read it.
+    pub fn level(&mut self, name: &str) -> Result<Option<f32>, RigError> {
+        match self.ask(&format!("l {name}"), 1) {
+            Ok(l) => Ok(l[0].trim().parse().ok()),
+            Err(RigError::Refused(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Sets a level ("RFPOWER" is 0–1 of the radio's maximum). Does not transmit.
+    pub fn set_level(&mut self, name: &str, value: f32) -> Result<(), RigError> {
+        self.ask(&format!("L {name} {value:.3}"), 0).map(|_| ())
+    }
+
     /// Mode, e.g. "USB" or "PKTUSB".
     pub fn mode(&mut self) -> Result<String, RigError> {
         Ok(self.ask("m", 2)?.swap_remove(0))

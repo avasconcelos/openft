@@ -9,6 +9,9 @@ describe("errors from the Rust side", () => {
     expect(humanError("Hamlib (rigctld) is not installed")).toContain("Hamlib");
     expect(knownError("the radio refused the command (Hamlib -9)")).toContain("-9");
   });
+  it("refusing to transmit by CAT without CAT says what to check", () => {
+    expect(knownError("PTT is set to CAT, but the radio is not connected")).toContain("baud");
+  });
   it("unknown ones come through as they are", () => {
     expect(knownError("Device or resource busy")).toBeNull();
     expect(humanError("Device or resource busy")).toBe("Device or resource busy");

@@ -1,3 +1,6 @@
+import { ask } from "@tauri-apps/plugin-dialog";
+import { TxPanel } from "./TxPanel";
+import { checkRows, TxCheck, type Row as CheckRow } from "./TxCheck";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
@@ -67,8 +70,18 @@ export function App() {
   const [editing, setEditing] = useState<Tab | null>(null);
   const [qso, setQso] = useState<Qso | null>(null);
   const [onAir, setOnAir] = useState<string | null>(null);
+  // on the air since (ms), tuning until (ms), and what the radio reports meanwhile
+  const [onAirSince, setOnAirSince] = useState<number | null>(null);
+  const [tuneUntil, setTuneUntil] = useState<number | null>(null);
+  const [meters, setMeters] = useState<api.Meters | null>(null);
+  const [clockNow, setClockNow] = useState(Date.now());
+  const tuneAsked = useRef(false);
+  /** "Test without transmitting": null closed, rows null while asking the radio. */
+  const [check, setCheck] = useState<{ rows: CheckRow[] | null } | null>(null);
+  const [outputNames, setOutputNames] = useState<Record<string, string>>({});
   const [txLog, setTxLog] = useState<{ slotMs: number; message: string; freq: number }[]>([]);
   const [lastDone, setLastDone] = useState<string | null>(null);
+  const drawCost = useRef<number[]>([]);
   const [txError, setTxError] = useState<string | null>(null);
   const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
   const [power, setPower] = useState(() => Number(stored("power", "100")));
@@ -163,18 +176,36 @@ export function App() {
     const unlisten = [
       api.onRx((e) => {
         // the waterfall pauses while we transmit: the receiver only hears us then
-        if (e.kind === "spectrum") { if (!onAirRef.current) drawLine.current?.(e.binHz, e.bins); }
+        if (e.kind === "spectrum") {
+          if (onAirRef.current || !drawLine.current) return;
+          const t0 = performance.now();
+          drawLine.current(e.binHz, e.bins);
+          drawCost.current.push(performance.now() - t0);
+        }
         else if (e.kind === "level") { setLevel(e.db); setLevels((l) => [...l, e.db].slice(-LEVEL_AVG_N)); }
         else if (e.kind === "audio") setLost(e.lost);
-        else setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
+        else {
+          setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
+          // how late decodes reach the screen, and what the waterfall costs, for the log
+          requestAnimationFrame(() => {
+            const shown = Date.now();
+            const costs = drawCost.current.splice(0);
+            const avg = costs.length ? costs.reduce((a, b) => a + b, 0) / costs.length : 0;
+            api.logUi(`slot ${e.label}: ${e.decodes.length} decodes on screen ${e.decodedMs ? shown - e.decodedMs : "?"} ms after decoding (+${((shown - e.startMs) / 1000).toFixed(2)} s into the slot); waterfall line ${avg.toFixed(1)} ms avg, ${Math.max(0, ...costs).toFixed(1)} ms max`);
+          });
+        }
       }),
       api.onClock(setClock),
       api.onShare((r) => shareRef.current(r)),
       api.onPsk(setPsk),
       api.onOmlog(setOmlog),
-      api.onRig(setRadio),
+      api.onRig((e) => (e.kind === "meters" ? setMeters(e) : setRadio(e))),
       api.onTx((e) => {
-        if (e.kind === "onAir") {
+        if (e.kind === "tune") {
+          setTuneUntil(e.untilMs);
+          setOnAirSince(Date.now());
+        } else if (e.kind === "onAir") {
+          setOnAirSince(Date.now());
           setOnAir(e.message);
           txSlots.current = [...txSlots.current, e.slotMs].slice(-20);
           setTxLog((l) => [...l, { slotMs: e.slotMs, message: e.message, freq: qsoRef.current?.freq ?? 0 }].slice(-50));
@@ -187,14 +218,21 @@ export function App() {
             setQso(after);
           }
           setOnAir(null);
+          setTuneUntil(null);
+          setOnAirSince(null);
+          setMeters(null);
         } else if (e.kind === "halted") {
           setTxError(t(`tx.halt.${e.why}`, { detail: e.detail ? humanError(e.detail) : "" }));
           setQso(null);
           setOnAir(null);
+          setTuneUntil(null);
+          setOnAirSince(null);
+          setMeters(null);
         }
       }),
     ];
     api.getLog().then(setContacts).catch(() => setContacts([]));
+    api.listOutputs().then((l) => setOutputNames(Object.fromEntries(l.map((o) => [o.id, o.name])))).catch(() => {});
     api.getSettings().then((s) => {
       setSettings(s);
       if (s.callsign && usable(s)) connectRadio(s.radios.find((r) => r.id === s.active)!);
@@ -241,9 +279,41 @@ export function App() {
     else if (next.step !== "wait73") api.txUpdate(message(next, me));
   }, [history, me, policy]);
 
+  useEffect(() => {
+    if (onAirSince === null) return;
+    const id = setInterval(() => setClockNow(Date.now()), 500);
+    return () => clearInterval(id);
+  }, [onAirSince]);
+  const catPtt = !!active?.rig.model && active.rig.ptt === "cat";
+  const startTune = async () => {
+    if (txBlocked) return setTxError(txBlocked);
+    if (!tuneAsked.current) {
+      const ok = await ask(t("tune.confirm"), { title: t("tune.title"), kind: "warning", okLabel: t("tune.go"), cancelLabel: t("set.cancel") });
+      if (!ok) return;
+      tuneAsked.current = true;
+    }
+    setTxError(null);
+    try {
+      await api.txTune(txHz, catPtt, false);
+    } catch (err) {
+      if (!String(err).includes("does not let openft lower its power")) return setTxError(humanError(err));
+      const full = await ask(t("tune.noLow"), { title: t("tune.title"), kind: "warning", okLabel: t("tune.go"), cancelLabel: t("set.cancel") });
+      if (full) api.txTune(txHz, catPtt, true).catch((e) => setTxError(humanError(e)));
+    }
+  };
+  const runCheck = async () => {
+    setCheck({ rows: null });
+    const facts = { volume: power, clockOk: clock?.ok ?? null, grid: me.grid };
+    try {
+      setCheck({ rows: checkRows(await api.txCheck(!!active?.rig.model, catPtt), facts) });
+    } catch (err) {
+      setCheck({ rows: [{ id: "err", ok: false, text: humanError(err) }, ...checkRows([], facts)] });
+    }
+  };
   const txBlocked =
     !active?.output ? t("block.output") :
     !me.grid ? t("block.grid") :
+    active?.rig.model && active.rig.ptt === "cat" && radio?.kind !== "state" ? t("block.cat") :
     clock?.ok === false ? t("block.clock") : null;
 
   const startTx = (q: Qso) => {
@@ -251,7 +321,7 @@ export function App() {
     setTxError(null);
     setLastDone(null);
     setQso({ ...q, startMs: q.startMs ?? Date.now() });
-    api.txStart(message(q, me), q.freq, q.even, mode).catch((err) => {
+    api.txStart(message(q, me), q.freq, q.even, mode, catPtt).catch((err) => {
       setTxError(humanError(err));
       setQso(null);
     });
@@ -394,7 +464,16 @@ export function App() {
         }} />
       </main>
 
-      <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir} lastDone={lastDone}
+      {onAirSince !== null && (
+        <TxPanel meters={meters} onAirMs={clockNow - onAirSince} catPtt={catPtt}
+          output={outputNames[active?.output ?? ""] ?? active?.output ?? ""} power={power}
+          tuneLeft={tuneUntil !== null ? Math.max(0, Math.ceil((tuneUntil - clockNow) / 1000)) : null} />
+      )}
+      {check && onAirSince === null && (
+        <TxCheck rows={check.rows} busy={!check.rows} canTune={!txBlocked}
+          onTune={() => { setCheck(null); startTune(); }} onClose={() => setCheck(null)} />
+      )}
+      <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone} onTune={startTune} canTune={!txBlocked} onCheck={runCheck}
         warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx}
         status={
           <div className="status">

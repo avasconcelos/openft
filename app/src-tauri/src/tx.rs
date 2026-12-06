@@ -24,6 +24,8 @@ pub const PTT_LEAD_S: f64 = 0.2;
 pub const PTT_TAIL_S: f64 = 0.2;
 /// Stop after this long without a user action, like WSJT-X's Tx watchdog.
 pub const WATCHDOG_S: f64 = 6.0 * 60.0;
+/// A tune (steady tone, to set ALC and check SWR) never lasts longer.
+pub const TUNE_S: f64 = 30.0;
 
 /// Where transmit audio goes. Implemented by the sound card and by tests.
 pub trait Output: Send + Sync + 'static {
@@ -67,6 +69,8 @@ pub enum TxEvent {
     Queued { message: String, slot_ms: i64 },
     /// The radio is on the air with `message`.
     OnAir { message: String, slot_ms: i64 },
+    /// Tuning: a steady tone until `until_ms` (or Stop).
+    Tune { until_ms: i64 },
     /// The transmission ended (or was halted).
     Off,
     /// Transmitting stopped: `why` is translated on screen, `detail` is the
@@ -110,6 +114,8 @@ struct State {
     keyed: bool,
     /// Unkeying failed and was reported; it is retried until it works.
     unkey_failed: bool,
+    /// Tuning until this time (s).
+    tune: Option<f64>,
 }
 
 /// Seconds since the Unix epoch.
@@ -176,10 +182,22 @@ impl Tx {
         }
     }
 
+    /// User action: a steady tone at `freq_hz` now, for [`TUNE_S`] at most.
+    /// Ends any transmission first.
+    pub fn tune(&self, freq_hz: f32) {
+        let mut s = self.lock();
+        s.request = None;
+        s.queued = None;
+        begin_tune(&mut s, now_s(), &*self.output, freq_hz, &*self.emit);
+    }
+
     /// User action: transmit `message` in `mode` from the next slot of the
     /// chosen period.
     pub fn start(&self, message: &str, freq_hz: f32, even: bool, mode: Mode) {
         let mut s = self.lock();
+        if s.tune.take().is_some() {
+            self.output.stop();
+        }
         if s.mode != mode {
             // a slot of the other mode may be queued: drop it
             self.output.stop();
@@ -227,6 +245,11 @@ impl Tx {
         *self.keyer.lock().unwrap_or_else(|e| e.into_inner()) = keyer;
     }
 
+    /// Whether the radio is keyed through CAT (otherwise by its VOX).
+    pub fn has_keyer(&self) -> bool {
+        self.keyer().is_some()
+    }
+
     fn keyer(&self) -> Option<Arc<dyn Keyer>> {
         self.keyer.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -250,6 +273,9 @@ impl Drop for Tx {
 /// command always goes out: what openft believes about the radio may be wrong.
 fn stop_now(s: &mut State, out: &dyn Output, key: Option<&dyn Keyer>, emit: &dyn Fn(TxEvent)) {
     s.request = None;
+    if s.tune.take().is_some() {
+        emit(TxEvent::Off);
+    }
     out.stop();
     if key.is_some() {
         s.keyed = true;
@@ -333,15 +359,51 @@ fn tick(
 
     queue(s, now, out, emit);
 
+    if s.tune.is_some_and(|until| now >= until) {
+        s.tune = None;
+        out.stop();
+        emit(TxEvent::Off);
+    }
+
     // the radio is keyed from just before the audio until just after it
-    let want = s.request.is_some()
-        && s.queued.as_ref().is_some_and(|(ms, _)| {
-            let start = *ms as f64 / 1000.0 + TX_START_S;
-            now >= start - PTT_LEAD_S
-        });
+    let want = s.tune.is_some()
+        || s.request.is_some()
+            && s.queued.as_ref().is_some_and(|(ms, _)| {
+                let start = *ms as f64 / 1000.0 + TX_START_S;
+                now >= start - PTT_LEAD_S
+            });
     if !set_key(s, key, want, emit) && want {
         stop_now(s, out, key, emit);
     }
+}
+
+/// A steady tone as strong as a transmission (peak 1), with soft edges so it
+/// doesn't click.
+fn tone(freq_hz: f32, rate: u32, seconds: f64) -> Vec<f32> {
+    let n = (seconds * f64::from(rate)) as usize;
+    let ramp = (rate / 100) as usize; // 10 ms
+    let step = std::f32::consts::TAU * freq_hz / rate as f32;
+    (0..n)
+        .map(|i| {
+            let edge = i.min(n - 1 - i);
+            let env = if edge < ramp {
+                0.5 - 0.5 * (std::f32::consts::PI * edge as f32 / ramp as f32).cos()
+            } else {
+                1.0
+            };
+            (step * i as f32).sin() * env
+        })
+        .collect()
+}
+
+/// Starts a tune: the tone plays now and the radio is keyed on the next tick.
+fn begin_tune(s: &mut State, now: f64, out: &dyn Output, freq_hz: f32, emit: &dyn Fn(TxEvent)) {
+    out.stop();
+    out.play(tone(freq_hz, out.rate(), TUNE_S), now + PTT_LEAD_S);
+    s.tune = Some(now + TUNE_S);
+    emit(TxEvent::Tune {
+        until_ms: ((now + TUNE_S) * 1000.0) as i64,
+    });
 }
 
 /// Encodes and queues the message for the next slot it can still make.
@@ -539,6 +601,46 @@ mod tests {
         let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
         stop_now(&mut s, &out, Some(&key), &|_| {});
         assert_eq!(key.sent(), [false]);
+    }
+
+    #[test]
+    fn tune_keys_at_once_plays_a_steady_tone_and_ends_by_itself() {
+        let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
+        let emit = |_: TxEvent| {};
+        begin_tune(&mut s, T0, &out, 1500.0, &emit);
+        run_keyed(&mut s, &out, Some(&key), T0, T0 + 1.0);
+        assert_eq!(key.sent(), [true], "on the air at once");
+        let played = out.played.lock().unwrap().clone();
+        assert_eq!(played.len(), 1);
+        assert_eq!(played[0].0, (TUNE_S * 12_000.0) as usize);
+        assert!(
+            (played[0].1 - (T0 + PTT_LEAD_S)).abs() < 0.01,
+            "starts just after keying"
+        );
+        run_keyed(&mut s, &out, Some(&key), T0 + 1.0, T0 + TUNE_S + 0.5);
+        assert_eq!(key.sent(), [true, false], "and off after {TUNE_S} s");
+        assert!(s.tune.is_none());
+    }
+
+    #[test]
+    fn stop_ends_a_tune_at_once() {
+        let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
+        begin_tune(&mut s, T0, &out, 1500.0, &|_| {});
+        run_keyed(&mut s, &out, Some(&key), T0, T0 + 2.0);
+        stop_now(&mut s, &out, Some(&key), &|_| {});
+        assert!(s.tune.is_none());
+        assert_eq!(key.sent(), [true, false]);
+        run_keyed(&mut s, &out, Some(&key), T0 + 2.0, T0 + 10.0);
+        assert_eq!(key.sent(), [true, false], "nothing after stopping");
+    }
+
+    #[test]
+    fn the_tune_tone_is_as_strong_as_a_transmission_and_starts_softly() {
+        let t = tone(1500.0, 12_000, 1.0);
+        assert_eq!(t.len(), 12_000);
+        assert!(t[0].abs() < 0.01, "no click at the start");
+        let peak = t.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!((0.99..=1.0).contains(&peak), "{peak}");
     }
 
     /// A radio whose answer to "T 1" takes 2 s.
