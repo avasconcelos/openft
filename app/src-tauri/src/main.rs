@@ -116,6 +116,14 @@ fn open_output(
         let _ = app.emit("tx", e);
     });
     let tx = tx::Tx::new(playback.clone(), emit);
+    // lock order: transmitter, then rig
+    let keyer = state
+        .rig
+        .lock()
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        .and_then(rig::RigConn::keyer);
+    tx.set_keyer(keyer);
     *slot = Some(Transmitter { playback, tx });
     Ok(())
 }
@@ -213,7 +221,13 @@ fn rig_connect(
     state: State<AppState>,
     rig: rig::RigSettings,
 ) -> Result<Option<rig::RigEvent>, String> {
+    // lock order: transmitter, then rig
+    let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
     let mut slot = state.rig.lock().map_err(|e| e.to_string())?;
+    // stops any transmission and unkeys through the old connection
+    if let Some(t) = transmitter.as_ref() {
+        t.tx.set_keyer(None);
+    }
     *slot = None; // frees the serial port first
     if rig.model == 0 {
         return Ok(None);
@@ -222,6 +236,9 @@ fn rig_connect(
         let _ = app.emit("rig", e);
     });
     let (conn, first) = rig::RigConn::open(&rig, emit).map_err(|e| e.to_string())?;
+    if let Some(t) = transmitter.as_ref() {
+        t.tx.set_keyer(conn.keyer());
+    }
     *slot = Some(conn);
     Ok(Some(first))
 }
@@ -358,6 +375,19 @@ fn main() {
             rig_connect,
             rig_set_freq
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running openft");
+        .build(tauri::generate_context!())
+        .expect("error while running openft")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                // never leave the radio on the air: stop TX (unkeying it),
+                // then close the radio connection and its rigctld
+                let state = app.state::<AppState>();
+                if let Ok(mut t) = state.transmitter.lock() {
+                    *t = None;
+                }
+                if let Ok(mut r) = state.rig.lock() {
+                    *r = None;
+                };
+            }
+        });
 }

@@ -224,6 +224,12 @@ impl Rig {
         self.ask(&format!("F {hz}"), 0).map(|_| ())
     }
 
+    /// Keys (`true`) or unkeys (`false`) the transmitter through CAT.
+    /// Only the transmit engine calls this, on a user's request to transmit.
+    pub fn set_ptt(&mut self, on: bool) -> Result<(), RigError> {
+        self.ask(if on { "T 1" } else { "T 0" }, 0).map(|_| ())
+    }
+
     /// Mode, e.g. "USB" or "PKTUSB".
     pub fn mode(&mut self) -> Result<String, RigError> {
         Ok(self.ask("m", 2)?.swap_remove(0))
@@ -255,6 +261,7 @@ mod tests {
                         "RPRT 0\n".into()
                     }
                     ["m"] => "PKTUSB\n3000\n".into(),
+                    ["T", "0" | "1"] => "RPRT 0\n".into(),
                     _ => "RPRT -11\n".into(),
                 };
                 w.write_all(answer.as_bytes()).unwrap();
@@ -272,6 +279,15 @@ mod tests {
         rig.set_frequency(7_074_000).unwrap();
         assert_eq!(rig.frequency().unwrap(), 7_074_000);
         assert_eq!(*seen.lock().unwrap(), ["f", "m", "F 7074000", "f"]);
+    }
+
+    #[test]
+    fn keys_and_unkeys_the_transmitter() {
+        let (addr, seen) = fake(21_074_000);
+        let mut rig = Rig::connect(&addr).unwrap();
+        rig.set_ptt(true).unwrap();
+        rig.set_ptt(false).unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["T 1", "T 0"]);
     }
 
     #[test]

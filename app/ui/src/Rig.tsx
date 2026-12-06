@@ -4,7 +4,7 @@ import { formatHz } from "./bands";
 import { t } from "./i18n";
 
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
-export const NO_RIG: api.RigSettings = { model: 0, port: "", baud: 19200 };
+export const NO_RIG: api.RigSettings = { model: 0, port: "", baud: 19200, ptt: "vox" };
 
 /** "Radio (CAT)" part of the settings. "Testar" connects with these values. */
 export function RigFields({ value, onChange }: { value: api.RigSettings; onChange: (r: api.RigSettings) => void }) {
@@ -23,6 +23,7 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
   }, [models]);
   const set = (r: Partial<api.RigSettings>) => { setTest(null); onChange({ ...value, ...r }); };
   const network = value.model === 2;
+  const ptt = value.ptt ?? "vox";
   const run = async () => {
     setTesting(true);
     setTest(null);
@@ -72,6 +73,15 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
         </div>
       )}
       {test && <span className={test.ok ? "ok" : "err"}>{test.text}</span>}
+      {value.model > 0 && (
+        <div className="field">{t("cat.ptt")}
+          <div className="seg" role="group" aria-label={t("cat.ptt")}>
+            <button type="button" aria-pressed={ptt === "vox"} onClick={() => set({ ptt: "vox" })}>{t("cat.ptt.audio")}</button>
+            <button type="button" aria-pressed={ptt === "cat"} onClick={() => set({ ptt: "cat" })}>{t("cat.ptt.cat")}</button>
+          </div>
+          <small>{ptt === "cat" ? t("cat.ptt.catHint") : t("cat.ptt.audioHint")}</small>
+        </div>
+      )}
       {value.model > 0 && <p>{t("cat.note")}</p>}
     </fieldset>
   );
