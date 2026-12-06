@@ -182,7 +182,7 @@ fn get_settings(app: AppHandle) -> Result<Settings, String> {
 fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<(), String> {
     settings::save(&settings_path(&app)?, &settings).map_err(|e| e.to_string())?;
     if let Some(s) = state.share() {
-        s.configure(&settings.share);
+        s.configure(&settings.share, &settings.callsign);
     }
     Ok(())
 }
@@ -431,19 +431,7 @@ fn start_listening(app: AppHandle, state: State<AppState>, input: String) -> Res
                 },
             ) = (&shared, &e)
             {
-                for d in decodes {
-                    s.send(&openft_wsjtx::Message::Decode(openft_wsjtx::Decode {
-                        new: true,
-                        time_ms: share::time_of_day_ms(*start_ms),
-                        snr: d.snr,
-                        dt: f64::from(d.dt),
-                        df: d.freq.round() as u32,
-                        mode: "~".into(),
-                        message: d.message.clone(),
-                        low_confidence: false,
-                        off_air: false,
-                    }));
-                }
+                s.send_decodes(*start_ms, decodes);
             }
             let _ = app2.emit("rx", e);
         });
@@ -470,7 +458,8 @@ fn main() {
             // without the socket openft still works, it just shares nothing
             if let Ok(s) = share::Share::start(emit) {
                 if let Ok(path) = settings_path(app.handle()) {
-                    s.configure(&settings::load(&path).share);
+                    let cfg = settings::load(&path);
+                    s.configure(&cfg.share, &cfg.callsign);
                 }
                 *app.state::<AppState>().share.lock().unwrap() = Some(Arc::new(s));
             }

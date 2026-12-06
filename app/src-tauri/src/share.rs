@@ -66,6 +66,8 @@ pub struct Share {
     sock: UdpSocket,
     to: Arc<Mutex<Vec<SocketAddr>>>,
     accept: Arc<AtomicBool>,
+    /// Own call: what we send is heard back while transmitting; never share it.
+    own: Mutex<String>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -104,6 +106,7 @@ impl Share {
             sock,
             to,
             accept,
+            own: Mutex::default(),
             stop,
             thread: Some(thread),
         })
@@ -111,7 +114,8 @@ impl Share {
 
     /// Sends to the programs that are on; a host that does not resolve is
     /// skipped.
-    pub fn configure(&self, cfg: &ShareSettings) {
+    pub fn configure(&self, cfg: &ShareSettings, my_call: &str) {
+        *self.own.lock().unwrap_or_else(|e| e.into_inner()) = my_call.trim().to_uppercase();
         let addrs = cfg
             .targets
             .iter()
@@ -136,6 +140,24 @@ impl Share {
 
     pub fn send(&self, msg: &Message) {
         send_to(&self.sock, &lock(&self.to), msg);
+    }
+
+    /// Sends a slot's decodes, leaving out our own transmissions.
+    pub fn send_decodes(&self, start_ms: i64, decodes: &[crate::session::DecodeOut]) {
+        let own = self.own.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for d in decodes.iter().filter(|d| !sent_by(&d.message, &own)) {
+            self.send(&Message::Decode(openft_wsjtx::Decode {
+                new: true,
+                time_ms: time_of_day_ms(start_ms),
+                snr: d.snr,
+                dt: f64::from(d.dt),
+                df: d.freq.round() as u32,
+                mode: "~".into(),
+                message: d.message.clone(),
+                low_confidence: false,
+                off_air: false,
+            }));
+        }
     }
 
     #[cfg(test)]
@@ -192,6 +214,12 @@ fn request(bytes: &[u8], accept_replies: bool) -> Option<Request> {
         }),
         _ => None,
     }
+}
+
+/// True when `message` was sent by `call`.
+fn sent_by(message: &str, call: &str) -> bool {
+    !call.is_empty()
+        && crate::session::sender_of(message).is_some_and(|s| s.eq_ignore_ascii_case(call))
 }
 
 /// ms since UTC midnight of a slot start.
@@ -272,10 +300,13 @@ mod tests {
         tc.on = false;
         let (_, emit) = collect();
         let share = Share::start(emit).unwrap();
-        share.configure(&ShareSettings {
-            targets: vec![ta, tb, tc],
-            accept_replies: false,
-        });
+        share.configure(
+            &ShareSettings {
+                targets: vec![ta, tb, tc],
+                accept_replies: false,
+            },
+            "",
+        );
         share.send(&decode_msg());
         assert_eq!(next(&a), decode_msg());
         assert_eq!(next(&b), decode_msg());
@@ -294,10 +325,13 @@ mod tests {
         let (a, ta) = program();
         let (_, emit) = collect();
         let share = Share::start(emit).unwrap();
-        share.configure(&ShareSettings {
-            targets: vec![ta],
-            accept_replies: false,
-        });
+        share.configure(
+            &ShareSettings {
+                targets: vec![ta],
+                accept_replies: false,
+            },
+            "",
+        );
         let mut buf = [0u8; 256];
         let (n, _) = a.recv_from(&mut buf).unwrap();
         assert!(matches!(
@@ -327,10 +361,13 @@ mod tests {
         let (got, emit) = collect();
         let share = Share::start(emit).unwrap();
         let to = format!("127.0.0.1:{}", share.port());
-        share.configure(&ShareSettings {
-            targets: vec![ta.clone()],
-            accept_replies: false,
-        });
+        share.configure(
+            &ShareSettings {
+                targets: vec![ta.clone()],
+                accept_replies: false,
+            },
+            "",
+        );
         a.send_to(&reply_bytes(), &to).unwrap();
         a.send_to(
             &encode("GridTracker", &Message::HaltTx { auto_only: false }),
@@ -344,10 +381,13 @@ mod tests {
             }],
             "the reply was dropped"
         );
-        share.configure(&ShareSettings {
-            targets: vec![ta],
-            accept_replies: true,
-        });
+        share.configure(
+            &ShareSettings {
+                targets: vec![ta],
+                accept_replies: true,
+            },
+            "",
+        );
         a.send_to(&reply_bytes(), &to).unwrap();
         assert_eq!(
             wait_for(&got, 2)[1],
@@ -383,10 +423,13 @@ mod tests {
         let (_a, ta) = program(); // listed: 127.0.0.1
         let (got, emit) = collect();
         let share = Share::start(emit).unwrap();
-        share.configure(&ShareSettings {
-            targets: vec![ta],
-            accept_replies: true,
-        });
+        share.configure(
+            &ShareSettings {
+                targets: vec![ta],
+                accept_replies: true,
+            },
+            "",
+        );
         let stranger = UdpSocket::bind("127.0.0.2:0").unwrap();
         stranger
             .send_to(
@@ -399,6 +442,42 @@ mod tests {
             .unwrap();
         std::thread::sleep(Duration::from_millis(400));
         assert!(got.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn our_own_transmissions_are_not_shared() {
+        let (a, ta) = program();
+        let (_, emit) = collect();
+        let share = Share::start(emit).unwrap();
+        share.configure(
+            &ShareSettings {
+                targets: vec![ta],
+                accept_replies: false,
+            },
+            "py4ks",
+        );
+        let d = |m: &str| crate::session::DecodeOut {
+            snr: -5,
+            dt: 0.1,
+            freq: 1500.0,
+            message: m.into(),
+            country: None,
+            flag: None,
+        };
+        share.send_decodes(
+            1_765_000_020_000,
+            &[
+                d("CQ PY4KS GH80"),
+                d("K1ABC PY4KS -10"),
+                d("PY4KS K1ABC R-12"),
+            ],
+        );
+        match next(&a) {
+            Message::Decode(x) => {
+                assert_eq!(x.message, "PY4KS K1ABC R-12", "only what others sent")
+            }
+            m => panic!("{m:?}"),
+        }
     }
 
     #[test]
