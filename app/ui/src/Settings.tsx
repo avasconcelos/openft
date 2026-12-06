@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "./api";
+import { nickname, usedBy, withNames } from "./devices";
+import type { OptExtra } from "./Menu";
 import { LANGS, t, type Key, type Lang } from "./i18n";
 import type { CqPolicy } from "./qso";
 import { Menu, Select } from "./Menu";
@@ -132,6 +134,23 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
 
   const radio = s.radios.find((r) => r.id === editing) ?? s.radios[0];
   const setRadio = (patch: Partial<api.Radio>) => setS({ ...s, radios: s.radios.map((r) => (r.id === radio.id ? { ...r, ...patch } : r)) });
+  const [ports, setPorts] = useState<api.Port[]>([]);
+  const names = s.names ?? [];
+  /** A device as the lists show it: its nickname, its USB socket, and the other radio using it. */
+  const device = (kind: api.DeviceKind, id: string, sysName: string, usb: string | null): [string, OptExtra] => {
+    const by = radio ? usedBy(s.radios, radio.id, kind, id) : null;
+    return [nickname(names, kind, usb) ?? sysName, {
+      note: usb ? t("dev.port", { p: usb.split(":").pop() ?? "" }) : undefined,
+      warn: by ? t("dev.usedBy", { r: by }) : undefined,
+    }];
+  };
+  const picked = radio ? {
+    rx: inputs?.find((d) => d.id === radio.input)?.usb ?? null,
+    tx: outputs?.find((d) => d.id === radio.output)?.usb ?? null,
+    cat: radio.rig.model > 2 ? ports.find((p) => p.path === radio.rig.port)?.usb ?? null : null,
+  } : {};
+  const named = radio?.name.trim() ? withNames(names, radio.name, picked) : names;
+  const canName = JSON.stringify(named) !== JSON.stringify(names);
   const add = (from?: api.Radio) => {
     const id = newId();
     const r: api.Radio = from ? { ...from, id, name: t("set.radio.copy", { name: radioName(from, s.radios.indexOf(from)) }) } : { id, name: "", input: "", output: "", rig: NO_RIG };
@@ -217,13 +236,20 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
               <label>{t("set.radio.name")}<input value={radio.name} onChange={(e) => setRadio({ name: e.target.value })} placeholder={t("set.radio.namePh")} /></label>
               <div className="field">{t("set.radio.rx")}
                 <Select wide label={t("set.radio.rx")} value={radio.input} onChange={(input) => setRadio({ input })}
-                  placeholder={inputs === null ? t("set.radio.searching") : ""} options={(inputs ?? []).map((d) => [d.id, d.name])} />
+                  placeholder={inputs === null ? t("set.radio.searching") : ""} options={(inputs ?? []).map((d) => [d.id, ...device("rx", d.id, d.name, d.usb)])} />
               </div>
               <div className="field">{t("set.radio.tx")}
                 <Select wide label={t("set.radio.tx")} value={radio.output} onChange={(output) => setRadio({ output })}
-                  options={[["", outputs === null ? t("set.radio.searching") : t("set.radio.noTx")], ...(outputs ?? []).map((d): [string, string] => [d.id, d.name])]} />
+                  options={[["", outputs === null ? t("set.radio.searching") : t("set.radio.noTx")], ...(outputs ?? []).map((d): [string, string, OptExtra] => [d.id, ...device("tx", d.id, d.name, d.usb)])]} />
               </div>
-              <RigFields value={radio.rig} onChange={(rig) => setRadio({ rig })} />
+              <RigFields value={radio.rig} onChange={(rig) => setRadio({ rig })} onPorts={setPorts}
+                label={(p) => device("cat", p.path, p.name, p.usb)} />
+              {canName && (
+                <div className="nameit">
+                  <span>{t("dev.nameIt", { r: radio.name.trim() })}</span>
+                  <button type="button" className="btn plain" onClick={() => setS({ ...s, names: named })}>{t("dev.nameBtn")}</button>
+                </div>
+              )}
               <div className="row-acts">
                 <button type="button" className="btn plain" onClick={() => add(radio)}>{t("set.radio.duplicate")}</button>
                 <button type="button" className="btn plain" onClick={remove} disabled={s.radios.length < 2}>{t("set.radio.delete")}</button>

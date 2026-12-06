@@ -2,21 +2,26 @@ import { useEffect, useMemo, useState } from "react";
 import * as api from "./api";
 import { formatHz } from "./bands";
 import { t } from "./i18n";
-import { Select, type Opt } from "./Menu";
+import { Select, type Opt, type OptExtra } from "./Menu";
 import { humanError } from "./errors";
 
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 export const NO_RIG: api.RigSettings = { model: 0, port: "", baud: 19200, ptt: "vox" };
 
 /** "Radio (CAT)" part of the settings. "Testar" connects with these values. */
-export function RigFields({ value, onChange }: { value: api.RigSettings; onChange: (r: api.RigSettings) => void }) {
+export function RigFields({ value, onChange, label, onPorts }: {
+  value: api.RigSettings; onChange: (r: api.RigSettings) => void;
+  /** Text and extra lines for a port (its nickname, USB socket, who else uses it). */
+  label?: (p: api.Port) => [string, OptExtra?];
+  onPorts?: (ports: api.Port[]) => void;
+}) {
   const [models, setModels] = useState<{ id: number; maker: string; name: string }[] | null>(null);
-  const [ports, setPorts] = useState<{ path: string; name: string }[]>([]);
+  const [ports, setPorts] = useState<api.Port[]>([]);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [testing, setTesting] = useState(false);
   useEffect(() => {
     api.rigModels().then(setModels).catch((e) => { setModels([]); setTest({ ok: false, text: humanError(e) }); });
-    api.rigPorts().then(setPorts).catch(() => {});
+    api.rigPorts().then((p) => { setPorts(p); onPorts?.(p); }).catch(() => {});
   }, []);
   const makers = useMemo(() => {
     const by = new Map<string, { id: number; name: string }[]>();
@@ -33,7 +38,7 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
   const portOpts: Opt[] = [
     ...(ports.length === 0 ? [["", t("cat.noPorts")] as Opt] : []),
     ...(!ports.some((p) => p.path === value.port) && value.port ? [[value.port, value.port] as Opt] : []),
-    ...ports.map((p): Opt => [p.path, p.name]),
+    ...ports.map((p): Opt => (label ? [p.path, ...label(p)] as Opt : [p.path, p.name])),
   ];
   const set = (r: Partial<api.RigSettings>) => { setTest(null); onChange({ ...value, ...r }); };
   const network = value.model === 2;

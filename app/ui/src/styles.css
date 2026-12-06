@@ -499,3 +499,10 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .pttpick b { color:var(--text); font-weight:600; }
 .pttpick em { font-style:normal; font-size:11px; padding:1px 6px; border-radius:9px; color:var(--cq); border:1px solid var(--cq); }
 .pttpick small { flex-basis:100%; color:var(--muted); }
+
+/* choices with a grey note (USB socket) and a warning (used by another radio) */
+.menu [role="menuitemradio"] { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:8px; }
+.menu [role="menuitemradio"] .note, .pick.select .note { margin-left:auto; color:var(--muted); font-size:12px; white-space:nowrap; }
+.menu [role="menuitemradio"] .warn { flex-basis:100%; padding-left:22px; color:var(--new); font-size:12px; }
+.nameit { display:flex; align-items:center; gap:12px; padding:8px 12px; border:1px dashed var(--accent); border-radius:8px; }
+.nameit span { flex:1; }
