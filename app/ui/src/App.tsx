@@ -501,6 +501,10 @@ export function App() {
             // "Test" or the new-radio assistant may have connected another radio: back to the one in use
             connectRadio(active ?? null);
           }}
+          onKeep={async (s) => {
+            await api.saveSettings(s);
+            setSettings(s);
+          }}
           onSave={async (s, p) => {
             await api.saveSettings(s);
             setLang(p.lang);
