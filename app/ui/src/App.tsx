@@ -9,6 +9,7 @@ import { LogView } from "./LogView";
 import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
+import { UpdateBar } from "./Update";
 import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText, omlogText, NO_OMLOG } from "./Settings";
 import { HzField, OutputDrawer, TxBar } from "./Tx";
 import { hideTip, showText, showTip, TipLayer } from "./Tip";
@@ -363,6 +364,7 @@ export function App() {
         <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
         </div>
       </header>
+      <UpdateBar busy={!!onAir || !!qso} halt={stopTx} />
 
       <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
