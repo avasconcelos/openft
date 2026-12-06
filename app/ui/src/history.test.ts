@@ -19,6 +19,8 @@ describe("history", () => {
     expect(visible(h, "all", "PY4KS").map((s) => s.rows.length)).toEqual([2, 1]);
     expect(visible(h, "cq", "PY4KS").map((s) => s.rows.map((r) => r.info.call))).toEqual([["K1ABC"]]);
     expect(visible(h, "me", "PY4KS").map((s) => s.label)).toEqual(["1"]);
+    expect(visible(h, "new", "PY4KS", 0, (r) => r.info.call === "K1ABC").flatMap((s) => s.rows.map((r) => r.info.call))).toEqual(["K1ABC"]);
+    expect(visible(h, "new", "PY4KS")).toEqual([]);
   });
   it("near the Rx frequency or to me", () => {
     const h = [slot("1", [["CQ K1ABC FN42", 900], ["PY4KS W1SD FN42", 2400], ["W1SD PS8RV GI84", 1530]])];

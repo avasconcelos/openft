@@ -1,3 +1,4 @@
+import { slotMsOf, type FtMode } from "./bands";
 /**
  * Contact sequence (WSJT-X standard messages), driven by the decodes.
  *
@@ -52,7 +53,7 @@ export const formatReport = (snr: number) => {
   return (n < 0 ? "-" : "+") + String(Math.abs(n)).padStart(2, "0");
 };
 
-export const isEvenSlot = (slotMs: number) => Math.floor(slotMs / 15_000) % 2 === 0;
+export const isEvenSlot = (slotMs: number, mode: FtMode = "FT8") => Math.floor(slotMs / slotMsOf(mode)) % 2 === 0;
 
 export function callCq(freq: number, even: boolean): Qso {
   return { step: "cq", dx: null, report: "", even, freq, done: false };
@@ -92,9 +93,9 @@ function learned(extra: string): Pick<Qso, "grid" | "rcvd"> {
 }
 
 /** Double-click on a decode: start (or continue) a contact with its sender. */
-export function replyTo(h: Heard, me: Me): Qso | null {
+export function replyTo(h: Heard, me: Me, mode: FtMode = "FT8"): Qso | null {
   const t = h.message.trim().split(/\s+/);
-  const base = { report: formatReport(h.snr), even: !isEvenSlot(h.slotMs), freq: Math.round(h.freq), done: false };
+  const base = { report: formatReport(h.snr), even: !isEvenSlot(h.slotMs, mode), freq: Math.round(h.freq), done: false };
   if (t[0] === "CQ") {
     const dx = t.length >= 4 ? t[2] : t[1];
     return dx ? { ...base, ...learned(t.length >= 3 ? t.at(-1)! : ""), step: "grid", dx } : null;

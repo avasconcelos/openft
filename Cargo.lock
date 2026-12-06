@@ -2567,6 +2567,7 @@ dependencies = [
  "openft-core",
  "openft-decoder-ft8lib",
  "openft-rig",
+ "openft-wsjtx",
  "serde",
  "serde_json",
  "tauri",
@@ -2624,6 +2625,13 @@ name = "openft-rig"
 version = "0.1.0"
 dependencies = [
  "serialport",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "openft-wsjtx"
+version = "0.1.0"
+dependencies = [
  "thiserror 2.0.21",
 ]
 

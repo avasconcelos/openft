@@ -8,7 +8,32 @@ export interface Settings {
   radios: Radio[];
   /** Id of the radio in use. */
   active: string;
+  /** Other programs openft sends to (WSJT-X protocol). */
+  share: ShareSettings;
 }
+/** A program that gets openft's decodes, status and logged contacts. */
+export interface Target {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  on: boolean;
+}
+export interface ShareSettings {
+  targets: Target[];
+  /** Let those programs start a contact ("answer this station"). */
+  acceptReplies: boolean;
+}
+/** What another program asked for. */
+export type ShareRequest =
+  | { kind: "reply"; from: string; timeMs: number; message: string; snr: number; dt: number; df: number }
+  | { kind: "halt"; from: string };
+export interface ShareStatus {
+  dialHz: number; mode: string; dxCall: string; dxGrid: string; report: string; txEnabled: boolean; transmitting: boolean;
+  rxHz: number; txHz: number; myCall: string; myGrid: string; txMessage: string; radio: string;
+}
+export const shareStatus = (status: ShareStatus) => invoke<void>("share_status", { status });
+export const onShare = (f: (r: ShareRequest) => void) => listen<ShareRequest>("share", (e) => f(e.payload));
 /** One radio: how openft hears it, feeds it and controls it. */
 export interface Radio {
   id: string;
@@ -48,7 +73,7 @@ export type RxEvent =
 export const listInputs = () => invoke<Input[]>("list_inputs");
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
-export const startListening = (input: string) => invoke<void>("start_listening", { input });
+export const startListening = (input: string, mode: "FT8" | "FT4") => invoke<void>("start_listening", { input, mode });
 
 export type TxEvent =
   | { kind: "queued"; message: string; slotMs: number }
@@ -59,7 +84,7 @@ export type TxEvent =
 export const listOutputs = () => invoke<Input[]>("list_outputs");
 export const openOutput = (output: string, gain: number) => invoke<void>("open_output", { output, gain });
 /** User action only: starts transmitting. */
-export const txStart = (message: string, freq: number, even: boolean) => invoke<void>("tx_start", { message, freq, even });
+export const txStart = (message: string, freq: number, even: boolean, mode: "FT8" | "FT4") => invoke<void>("tx_start", { message, freq, even, mode });
 /** Auto-sequence: changes the message, never starts a transmission. */
 export const txUpdate = (message: string) => invoke<void>("tx_update", { message });
 /** Closes the output to the radio; stops any transmission. */
