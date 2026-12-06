@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advance, callCq, message, replyTo, sent, stepLabel, type Qso } from "./qso";
+import { advance, callCq, message, replyTo, sent, stepLabel, type Qso, isEvenSlot } from "./qso";
 
 const ME = { call: "PY4KS", grid: "GH80AC" };
 const row = (msg: string, snr = -12, slotMs = 15_000) => ({ message: msg, snr, freq: 1200, slotMs });
@@ -12,6 +12,10 @@ describe("qso", () => {
   });
 
   it("replying to a CQ sends my grid in the opposite period", () => {
+    // FT4 slots are 7.5 s: 7_500 is odd, 15_000 even
+    expect(replyTo(row("CQ K1ABC FN42", -7, 7_500), ME, "FT4")!.even).toBe(true);
+    expect(replyTo(row("CQ K1ABC FN42", -7, 15_000), ME, "FT4")!.even).toBe(false);
+    expect(isEvenSlot(22_500, "FT4")).toBe(false);
     const q = replyTo(row("CQ K1ABC FN42", -7, 15_000), ME)!; // odd slot
     expect(q).toMatchObject({ dx: "K1ABC", step: "grid", report: "-07", even: true, freq: 1200 });
     expect(message(q, ME)).toBe("K1ABC PY4KS GH80");

@@ -153,8 +153,17 @@ fn with_tx<T>(state: &State<AppState>, f: impl FnOnce(&Transmitter) -> T) -> Res
 
 /// User action: start transmitting `message` in the chosen period.
 #[tauri::command]
-fn tx_start(state: State<AppState>, message: String, freq: f32, even: bool) -> Result<(), String> {
-    with_tx(&state, |t| t.tx.start(&message, freq, even))
+fn tx_start(
+    state: State<AppState>,
+    message: String,
+    freq: f32,
+    even: bool,
+    mode: String,
+) -> Result<(), String> {
+    let mode: Mode = mode
+        .parse()
+        .map_err(|e: openft_core::ParseModeError| e.to_string())?;
+    with_tx(&state, |t| t.tx.start(&message, freq, even, mode))
 }
 
 /// Auto-sequence: change the message being sent. Never starts a transmission.
@@ -192,6 +201,7 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
 #[serde(rename_all = "camelCase")]
 struct StatusIn {
     dial_hz: u64,
+    mode: String,
     dx_call: String,
     dx_grid: String,
     report: String,
@@ -208,12 +218,13 @@ struct StatusIn {
 #[tauri::command]
 fn share_status(state: State<AppState>, status: StatusIn) {
     if let Some(s) = state.share() {
+        let tr_period_s = if status.mode == "FT4" { 7 } else { 15 };
         s.send(&openft_wsjtx::Message::Status(openft_wsjtx::Status {
             dial_hz: status.dial_hz,
-            mode: "FT8".into(),
+            mode: status.mode.clone(),
             dx_call: status.dx_call,
             report: status.report,
-            tx_mode: "FT8".into(),
+            tx_mode: status.mode,
             tx_enabled: status.tx_enabled,
             transmitting: status.transmitting,
             decoding: false,
@@ -227,7 +238,7 @@ fn share_status(state: State<AppState>, status: StatusIn) {
             fast_mode: false,
             special_op_mode: 0,
             freq_tolerance: u32::MAX,
-            tr_period_s: 15,
+            tr_period_s,
             config_name: status.radio,
             tx_message: status.tx_message,
         }));
@@ -411,7 +422,15 @@ fn export_log(app: AppHandle, path: PathBuf) -> Result<usize, String> {
 
 /// Starts (or restarts) listening on `input`.
 #[tauri::command]
-fn start_listening(app: AppHandle, state: State<AppState>, input: String) -> Result<(), String> {
+fn start_listening(
+    app: AppHandle,
+    state: State<AppState>,
+    input: String,
+    mode: String,
+) -> Result<(), String> {
+    let mode: Mode = mode
+        .parse()
+        .map_err(|e: openft_core::ParseModeError| e.to_string())?;
     let mut slot = state.listening.lock().map_err(|e| e.to_string())?;
     if let Some(old) = slot.take() {
         old.stop.store(true, Ordering::Relaxed);
@@ -431,11 +450,11 @@ fn start_listening(app: AppHandle, state: State<AppState>, input: String) -> Res
                 },
             ) = (&shared, &e)
             {
-                s.send_decodes(*start_ms, decodes);
+                s.send_decodes(*start_ms, decodes, mode);
             }
             let _ = app2.emit("rx", e);
         });
-        session::run(capture.blocks(), Mode::Ft8, &stop2, emit);
+        session::run(capture.blocks(), mode, &stop2, emit);
     });
     *slot = Some(Listening { stop, thread });
 

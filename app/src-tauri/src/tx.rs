@@ -14,8 +14,6 @@ use openft_audio::Playback;
 use openft_core::Mode;
 use serde::Serialize;
 
-/// FT8 slot length in seconds.
-const SLOT_S: f64 = 15.0;
 /// Transmissions start this far into the slot (DT 0).
 const TX_START_S: f64 = 0.5;
 /// The clip is queued this long before it starts, after the last decode.
@@ -83,6 +81,8 @@ struct State {
     /// Slot start (ms) and message of what is queued or playing.
     queued: Option<(i64, String)>,
     on_air: bool,
+    /// FT8 or FT4: sets the slot length and the signal.
+    mode: Mode,
     /// The transmitter is keyed through the [`Keyer`].
     keyed: bool,
     /// Unkeying failed and was reported; it is retried until it works.
@@ -98,12 +98,13 @@ pub fn now_s() -> f64 {
 }
 
 /// Start (s) of the next slot of the given parity that starts after `now`.
-fn next_slot(now: f64, even: bool) -> f64 {
-    let mut k = (now / SLOT_S).floor() as i64 + 1;
+fn next_slot(now: f64, even: bool, mode: Mode) -> f64 {
+    let slot_s = f64::from(mode.slot_seconds());
+    let mut k = (now / slot_s).floor() as i64 + 1;
     if (k % 2 == 0) != even {
         k += 1;
     }
-    k as f64 * SLOT_S
+    k as f64 * slot_s
 }
 
 type Emit = Arc<dyn Fn(TxEvent) + Send + Sync>;
@@ -152,9 +153,16 @@ impl Tx {
         }
     }
 
-    /// User action: transmit `message` from the next slot of the chosen period.
-    pub fn start(&self, message: &str, freq_hz: f32, even: bool) {
+    /// User action: transmit `message` in `mode` from the next slot of the
+    /// chosen period.
+    pub fn start(&self, message: &str, freq_hz: f32, even: bool, mode: Mode) {
         let mut s = self.lock();
+        if s.mode != mode {
+            // a slot of the other mode may be queued: drop it
+            self.output.stop();
+            s.queued = None;
+            s.mode = mode;
+        }
         s.request = Some(Request {
             message: message.to_string(),
             freq_hz,
@@ -260,7 +268,7 @@ fn tick(
     // what is queued or on the air
     if let Some((slot_ms, msg)) = s.queued.clone() {
         let start = slot_ms as f64 / 1000.0 + TX_START_S;
-        let end = start + f64::from(Mode::Ft8.min_signal_seconds()).max(12.64) + PTT_TAIL_S;
+        let end = start + f64::from(s.mode.min_signal_seconds()) + PTT_TAIL_S;
         if s.request.is_none() || now >= end {
             if s.request.is_none() {
                 out.stop();
@@ -295,7 +303,7 @@ fn tick(
 /// Encodes and queues the message for the next slot it can still make.
 fn queue(s: &mut State, now: f64, out: &dyn Output, emit: &dyn Fn(TxEvent)) {
     let Some(r) = s.request.clone() else { return };
-    let slot = next_slot(now - TX_START_S, r.even); // the slot we can still prepare
+    let slot = next_slot(now - TX_START_S, r.even, s.mode); // the slot we can still prepare
     let slot_ms = (slot * 1000.0).round() as i64;
     let ready = now >= slot + TX_START_S - QUEUE_AHEAD_S - 1.0;
     let changed = s
@@ -304,7 +312,7 @@ fn queue(s: &mut State, now: f64, out: &dyn Output, emit: &dyn Fn(TxEvent)) {
         .is_some_and(|(ms, m)| *ms == slot_ms && *m != r.message && now < slot + TX_START_S);
     let fresh = s.queued.as_ref().is_none_or(|(ms, _)| *ms != slot_ms);
     if ready && (fresh || changed) && (fresh && !s.on_air || changed) {
-        match openft_decoder_ft8lib::encode(Mode::Ft8, &r.message, r.freq_hz, out.rate()) {
+        match openft_decoder_ft8lib::encode(s.mode, &r.message, r.freq_hz, out.rate()) {
             Ok(clip) => {
                 out.play(clip, slot + TX_START_S);
                 s.queued = Some((slot_ms, r.message.clone()));
@@ -522,13 +530,47 @@ mod tests {
             let played = out.played.lock().unwrap().clone();
             let (len, start) = played[0];
             assert_eq!(len, 151_680, "12.64 s at 12 kHz");
-            assert_eq!((start - TX_START_S) % SLOT_S, 0.0);
+            assert_eq!((start - TX_START_S) % 15.0, 0.0);
             assert_eq!(is_even_slot(((start - TX_START_S) * 1000.0) as i64), even);
             assert!(start > T0 && start < T0 + 31.0);
             assert!(ev.iter().any(
                 |e| matches!(e, TxEvent::OnAir { message, .. } if message == "CQ PY4KS GH80")
             ));
         }
+    }
+
+    #[test]
+    fn ft4_plays_short_signals_in_its_seven_and_a_half_second_slots() {
+        let (mut s, out) = (State::default(), Fake::default());
+        s.mode = Mode::Ft4;
+        request(&mut s, "CQ PY4KS GH80", true, T0 - 1.0);
+        let ev = run(&mut s, &out, T0 - 1.0, T0 + 31.0);
+        let played = out.played.lock().unwrap().clone();
+        assert_eq!(played[0].0, 60_480, "5.04 s at 12 kHz");
+        let starts: Vec<f64> = played.iter().map(|p| p.1 - T0 - TX_START_S).collect();
+        assert_eq!(starts, [0.0, 15.0, 30.0], "every other 7.5 s slot");
+        // on the air for the signal only, then off well before the next slot
+        let on = ev
+            .iter()
+            .position(|e| matches!(e, TxEvent::OnAir { .. }))
+            .unwrap();
+        assert!(matches!(
+            ev[on + 1..]
+                .iter()
+                .find(|e| !matches!(e, TxEvent::Queued { .. })),
+            Some(TxEvent::Off)
+        ));
+    }
+
+    #[test]
+    fn switching_mode_drops_what_was_queued_in_the_old_one() {
+        let out: Arc<Fake> = Arc::default();
+        let tx = Tx::new(out.clone(), Arc::new(|_| {}));
+        tx.start("CQ PY4KS GH80", 1500.0, true, Mode::Ft8);
+        let stops = *out.stops.lock().unwrap();
+        tx.start("CQ PY4KS GH80", 1500.0, true, Mode::Ft4);
+        assert_eq!(*out.stops.lock().unwrap(), stops + 1);
+        assert_eq!(tx.lock().mode, Mode::Ft4);
     }
 
     #[test]
@@ -551,7 +593,7 @@ mod tests {
     fn auto_sequence_changes_message_before_start() {
         let (mut s, out) = (State::default(), Fake::default());
         request(&mut s, "K1ABC PY4KS GH80", true, T0);
-        let start = next_slot(T0, true);
+        let start = next_slot(T0, true, Mode::Ft8);
         run(&mut s, &out, T0, start - 0.2);
         s.request.as_mut().unwrap().message = "K1ABC PY4KS R-10".into();
         let ev = run(&mut s, &out, start - 0.2, start + 1.0);
