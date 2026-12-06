@@ -28,7 +28,8 @@ pub fn devices(all: bool) -> ExitCode {
         Ok(list) => {
             for d in list {
                 let tag = if d.is_virtual { "  (virtual)" } else { "" };
-                println!("{}\n    {}{tag}", d.name, d.id);
+                let usb = d.usb_path.map(|u| format!("  usb {u}")).unwrap_or_default();
+                println!("{}\n    {}{tag}{usb}", d.name, d.id);
             }
             ExitCode::SUCCESS
         }

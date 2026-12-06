@@ -4,6 +4,7 @@
 mod capture;
 mod devices;
 mod level;
+mod pactl;
 mod playback;
 mod resample;
 

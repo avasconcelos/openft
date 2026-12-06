@@ -9,7 +9,7 @@ pub struct InputDevice {
     pub id: String,
     /// Human-readable name, e.g. `USB Composite Device Mono`.
     pub name: String,
-    /// Physical USB port path, when known (filled by the setup wizard later).
+    /// The USB socket it is on (see `openft_core::usb`), when known.
     pub usb_path: Option<String>,
     /// Monitors, mixers, plugin and duplicate devices: hidden by default.
     pub is_virtual: bool,
@@ -88,6 +88,7 @@ pub fn list_outputs(include_virtual: bool) -> Result<Vec<InputDevice>, AudioErro
 
 fn list(output: bool, include_virtual: bool) -> Result<Vec<InputDevice>, AudioError> {
     let devices = all_devices(output)?.into_iter();
+    let usb = crate::pactl::usb_keys(output);
     let mut list: Vec<InputDevice> = devices
         .filter_map(|d| {
             let id = d.id().ok()?.to_string();
@@ -96,10 +97,14 @@ fn list(output: bool, include_virtual: bool) -> Result<Vec<InputDevice>, AudioEr
                 .map(|x| x.to_string())
                 .unwrap_or_else(|_| id.clone());
             let is_virtual = is_virtual(&id);
+            let usb_path = id
+                .strip_prefix("pulseaudio:")
+                .and_then(|n| usb.get(n))
+                .cloned();
             Some(InputDevice {
                 id,
                 name,
-                usb_path: None,
+                usb_path,
                 is_virtual,
             })
         })
