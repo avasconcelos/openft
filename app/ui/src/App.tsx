@@ -1,39 +1,65 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
-import type { Info } from "./message";
+import { BANDS, bandOf, dialOf, formatHz, isToday } from "./bands";
+import { countryName } from "./country";
 import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
-import { Waterfall } from "./Waterfall";
+import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
+import { LogView } from "./LogView";
+import { Menu, type Item } from "./Menu";
+import { describe, type Info } from "./message";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
-import { OutputDrawer, TxBar } from "./Tx";
-import { PALETTES } from "./waterfall-math";
+import { NO_RIG } from "./Rig";
+import { radioName, SettingsScreen, usable, type Prefs, type Tab } from "./Settings";
+import { HzField, OutputDrawer, TxBar } from "./Tx";
+import { Waterfall } from "./Waterfall";
 
-const THEMES: [string, string][] = [
-  ["darcula", "Darcula"], ["onedark", "One Dark (Atom)"], ["dracula", "Dracula"], ["monokai", "Monokai"],
-  ["nord", "Nord"], ["gruvbox", "Gruvbox"], ["tokyonight", "Tokyo Night"], ["catppuccin", "Catppuccin Mocha"],
-  ["solarized", "Solarized Dark"], ["solarlight", "Solarized Light"], ["github", "GitHub Light"],
-];
-const FILTERS: [Filter, string][] = [["all", "Todas"], ["cq", "Chamando CQ"], ["me", "Chamaram você"]];
+const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"]];
 /** Good input level range, WSJT-X scale (dB). */
 const LEVEL_LOW = 30, LEVEL_HIGH = 60, LEVEL_MAX = 90;
+/** Where to aim the average: the middle of the good range. */
+const LEVEL_IDEAL = (LEVEL_LOW + LEVEL_HIGH) / 2;
+/** Levels (about one a second) the average is taken over. */
+const LEVEL_AVG_N = 10;
 
 const stored = (key: string, fallback: string) => localStorage.getItem(`openft-${key}`) ?? fallback;
 
+function loadPrefs(): Prefs {
+  return {
+    lang: stored("lang", systemLang()) as Lang,
+    theme: stored("theme", "darcula"),
+    colors: stored("wf-colors", "classic"),
+    advanced: stored("advanced", "0") === "1",
+    wait73: stored("wait-73", "1") === "1",
+    policy: stored("cq-policy", "strongest") as CqPolicy,
+    holdTx: stored("hold-tx", "0") === "1",
+  };
+}
+
+function storePrefs(p: Prefs) {
+  const set = (k: string, v: string) => localStorage.setItem(`openft-${k}`, v);
+  set("lang", p.lang); set("theme", p.theme); set("wf-colors", p.colors); set("cq-policy", p.policy);
+  set("advanced", p.advanced ? "1" : "0"); set("wait-73", p.wait73 ? "1" : "0"); set("hold-tx", p.holdTx ? "1" : "0");
+}
+
+const initialPrefs = loadPrefs();
+setLang(initialPrefs.lang);
+
 export function App() {
   const [settings, setSettings] = useState<api.Settings | null>(null);
-  const [theme, setTheme] = useState(() => stored("theme", "darcula"));
-  const [colors, setColors] = useState(() => stored("wf-colors", "classic"));
-  const [advanced, setAdvanced] = useState(() => stored("advanced", "0") === "1");
+  const [prefs, setPrefs] = useState(initialPrefs);
+  const { theme, colors, advanced, wait73, policy, holdTx } = prefs;
   const [drawer, setDrawer] = useState(() => stored("drawer-in", "1") === "1");
   const [level, setLevel] = useState<number | null>(null);
+  const [levels, setLevels] = useState<number[]>([]);
   const [clock, setClock] = useState<api.Clock | null>(null);
   const [lost, setLost] = useState<string | null>(null);
   const [history, setHistory] = useState<Slot[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
   const [rxHz, setRxHz] = useState(() => Number(stored("rx", "1500")));
   const [txHz, setTxHz] = useState(() => Number(stored("tx", "1500")));
-  const [holdTx, setHoldTx] = useState(() => stored("hold-tx", "0") === "1");
   const [selected, setSelected] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  /** Settings screen open, on this tab. */
+  const [editing, setEditing] = useState<Tab | null>(null);
   const [qso, setQso] = useState<Qso | null>(null);
   const [onAir, setOnAir] = useState<string | null>(null);
   const [txLog, setTxLog] = useState<{ slotMs: number; message: string; freq: number }[]>([]);
@@ -43,8 +69,12 @@ export function App() {
   const [power, setPower] = useState(() => Number(stored("power", "100")));
   // "Your frequency" shows only what came after its last Clear
   const [mineSince, setMineSince] = useState(0);
-  const [policy, setPolicy] = useState(() => stored("cq-policy", "strongest") as CqPolicy);
-  const [wait73, setWait73] = useState(() => stored("wait-73", "1") === "1");
+  const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
+  const [contacts, setContacts] = useState<api.Contact[]>([]);
+  const [logOpen, setLogOpen] = useState(false);
+  /** What the radio is tuned to (CAT); null without CAT. */
+  const [radio, setRadio] = useState<api.RigEvent | null>(null);
+  const [contactsOpen, setContactsOpen] = useState(() => stored("contacts", "1") === "1");
   const wait73Ref = useRef(wait73);
   wait73Ref.current = wait73;
   const qsoRef = useRef<Qso | null>(null);
@@ -52,31 +82,71 @@ export function App() {
   const txSlots = useRef<number[]>([]);
   const onAirRef = useRef<string | null>(null);
   onAirRef.current = onAir;
+
+  const active = settings?.radios.find((r) => r.id === settings.active) ?? null;
+  const tuned = radio?.kind === "state" ? radio : null;
+  const onBand = tuned ? bandOf(tuned.freqHz) ?? "" : radioBand;
+  const dialHz = tuned ? tuned.freqHz : dialOf(radioBand);
+  const chooseBand = (b: string) => {
+    if (!active?.rig.model) return setRadioBand(b);
+    api.rigSetFreq(dialOf(b)).catch((err) => setTxError(t("radio.bandFailed", { err: String(err) })));
+  };
+  // a contact ended: stop, and log it when reports went both ways
+  const finish = (q: Qso) => {
+    api.txHalt();
+    setLastDone(q.dx);
+    setQso(null);
+    if (!q.dx || !q.rcvd || !settings) return;
+    const now = Date.now();
+    api.logContact({
+      call: q.dx, grid: q.grid ?? null, band: onBand, freqHz: dialHz + q.freq, mode: "FT8",
+      rstSent: q.report, rstRcvd: q.rcvd, startMs: q.startMs ?? now, endMs: now,
+      myCall: settings.callsign, myGrid: settings.grid,
+    }).then((c) => setContacts((l) => [...l, c])).catch((err) => setTxError(t("log.saveFailed", { err: String(err) })));
+  };
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
   const drawLine = useRef<((binHz: number, bins: number[]) => void) | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("openft-theme", theme);
-  }, [theme]);
+    document.documentElement.lang = prefs.lang;
+  }, [theme, prefs.lang]);
   useEffect(() => {
-    for (const [k, v] of [["advanced", advanced], ["drawer-in", drawer], ["drawer-out", outOpen], ["hold-tx", holdTx], ["wait-73", wait73]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
-    localStorage.setItem("openft-wf-colors", colors);
+    for (const [k, v] of [["drawer-in", drawer], ["drawer-out", outOpen], ["contacts", contactsOpen]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
     localStorage.setItem("openft-power", String(power));
-    localStorage.setItem("openft-cq-policy", policy);
     localStorage.setItem("openft-rx", String(rxHz));
     localStorage.setItem("openft-tx", String(txHz));
-  }, [advanced, drawer, outOpen, holdTx, rxHz, txHz, colors, power, policy, wait73]);
+    localStorage.setItem("openft-band", radioBand);
+  }, [drawer, outOpen, rxHz, txHz, power, radioBand, contactsOpen]);
+
+  /** Listens to, feeds and controls radio `r` (stopping any transmission first). */
+  const connectRadio = useCallback(async (r: api.Radio | null) => {
+    api.txHalt().catch(() => {});
+    setQso(null);
+    setLost(null);
+    setLevel(null);
+    setLevels([]);
+    setRadio(null);
+    if (!r) return;
+    await api.startListening(r.input).catch((err) => setLost(String(err)));
+    if (r.output) await api.openOutput(r.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(String(err)));
+    else await api.closeOutput();
+    if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
+    else api.rigConnect(NO_RIG).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const unlisten = [
       api.onRx((e) => {
         // the waterfall pauses while we transmit: the receiver only hears us then
         if (e.kind === "spectrum") { if (!onAirRef.current) drawLine.current?.(e.binHz, e.bins); }
-        else if (e.kind === "level") setLevel(e.db);
+        else if (e.kind === "level") { setLevel(e.db); setLevels((l) => [...l, e.db].slice(-LEVEL_AVG_N)); }
         else if (e.kind === "audio") setLost(e.lost);
         else setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
       }),
       api.onClock(setClock),
+      api.onRig(setRadio),
       api.onTx((e) => {
         if (e.kind === "onAir") {
           setOnAir(e.message);
@@ -85,11 +155,8 @@ export function App() {
         } else if (e.kind === "off") {
           const q = qsoRef.current;
           const after = q && onAirRef.current ? sent(q, onAirRef.current, wait73Ref.current) : null;
-          if (after?.done) {
-            api.txHalt();
-            setLastDone(after.dx);
-            setQso(null);
-          } else if (after?.step === "wait73") {
+          if (after?.done) finishRef.current(after);
+          else if (after?.step === "wait73") {
             api.txHalt(); // RR73 went out: listen for their 73
             setQso(after);
           }
@@ -101,13 +168,13 @@ export function App() {
         }
       }),
     ];
-    api.getSettings().then(async (s) => {
+    api.getLog().then(setContacts).catch(() => {});
+    api.getSettings().then((s) => {
       setSettings(s);
-      if (s.callsign && s.input) await api.startListening(s.input).catch((err) => setLost(String(err)));
-      if (s.output) await api.openOutput(s.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(String(err)));
+      if (s.callsign && usable(s)) connectRadio(s.radios.find((r) => r.id === s.active)!);
     });
     return () => unlisten.forEach((p) => p.then((f) => f()));
-  }, []);
+  }, [connectRadio]);
 
   const subscribe = useCallback((draw: (binHz: number, bins: number[]) => void) => {
     drawLine.current = draw;
@@ -130,26 +197,23 @@ export function App() {
     // someone answered our CQ: take them up if the policy says so (same frequency and period)
     const picked = pickAnswer(q, heard, me, policy);
     const answered = picked ? replyTo(picked, me) : null;
-    const next = answered && !answered.done ? { ...answered, freq: q.freq, even: q.even } : advance(q, heard, me);
+    const next = answered && !answered.done ? { ...answered, freq: q.freq, even: q.even, startMs: Date.now() } : advance(q, heard, me);
     if (next === q) return;
     setQso(next);
-    if (next.done) {
-      api.txHalt();
-      setLastDone(next.dx);
-      setQso(null);
-    } else if (next.step !== "wait73") api.txUpdate(message(next, me));
+    if (next.done) finishRef.current(next);
+    else if (next.step !== "wait73") api.txUpdate(message(next, me));
   }, [history, me, policy]);
 
   const txBlocked =
-    !settings?.output ? "Escolha a saída de áudio do rádio nas configurações" :
-    !me.grid ? "Coloque seu grid nas configurações" :
-    clock?.ok === false ? "Acerte o relógio do computador antes de transmitir" : null;
+    !active?.output ? t("block.output") :
+    !me.grid ? t("block.grid") :
+    clock?.ok === false ? t("block.clock") : null;
 
   const startTx = (q: Qso) => {
     if (txBlocked) return setTxError(txBlocked);
     setTxError(null);
     setLastDone(null);
-    setQso(q);
+    setQso({ ...q, startMs: q.startMs ?? Date.now() });
     api.txStart(message(q, me), q.freq, q.even).catch((err) => {
       setTxError(String(err));
       setQso(null);
@@ -181,55 +245,69 @@ export function App() {
     pick(Math.round(r.freq), false);
   };
 
+  const switchRadio = async (id: string) => {
+    if (!settings) return;
+    if (id === "manage") return setEditing("radios");
+    const s = { ...settings, active: id };
+    await api.saveSettings(s);
+    setSettings(s);
+    connectRadio(s.radios.find((r) => r.id === id) ?? null);
+  };
+
+  const clockText = !clock ? t("clock.checking")
+    : clock.ok === null ? t("clock.unknown")
+    : clock.ok ? t("clock.ok")
+    : t((clock.offsetS ?? 0) > 0 ? "clock.behind" : "clock.ahead", { s: Math.abs(clock.offsetS ?? 0).toFixed(1) });
+  const audioText = lost ? t("audio.lost") : level === null ? t("audio.waiting") : t("audio.ok");
+  const radioText = radio?.kind === "lost" ? t("radio.lostWhy", { why: radio.reason }) : tuned ? t("radio.mode", { mode: tuned.mode }) : t("radio.noCat");
+  const firstRun = !!settings && (!settings.callsign || !usable(settings));
+
   return (
     <>
       <header className="bar">
+        <div className="side">
         <div className="brand">open<span>ft</span></div>
-        <div className="status">
-          <span className={clock?.ok === false ? "bad" : clock?.ok === null ? "warn" : ""}>{clock ? clock.text : "Conferindo relógio…"}</span>
-          <span className={lost ? "bad" : ""}>{lost ? "Sem áudio do rádio" : level === null ? "Aguardando áudio…" : "Recebendo"}</span>
+        {settings && settings.radios.length > 0 && (
+          <Menu align="left" className="pick" title={t("radio.pick")}
+            label={<>{radioName(active ?? settings.radios[0], Math.max(0, settings.radios.indexOf(active ?? settings.radios[0])))}<span className="chev" aria-hidden>▾</span></>}
+            items={[...settings.radios.map((r, i): Item => [radioName(r, i), () => switchRadio(r.id), r.id === settings.active]), "-", [t("radio.manage"), () => switchRadio("manage")]]} />
+        )}
         </div>
-        <div className="spacer" />
-        <div className="tune">
-          <label>Rx <input type="number" min={200} max={3000} value={rxHz} onChange={(e) => pick(Number(e.target.value), false)} /> Hz</label>
-          <label>Tx <input type="number" min={200} max={3000} value={txHz} onChange={(e) => setTxHz(Number(e.target.value))} /> Hz</label>
-          <label><input type="checkbox" checked={holdTx} onChange={(e) => setHoldTx(e.target.checked)} /> Manter Tx</label>
+        <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
+          {tuned && <span className="mono freq">{formatHz(tuned.freqHz)}</span>}
+          {radio?.kind === "lost" && <span className="freq">{t("radio.lost")}</span>}
+          <Menu align="center" className="pick band" title={t("radio.band")}
+            label={<>{onBand || t("radio.offBand")}<span className="chev" aria-hidden>▾</span></>}
+            items={BANDS.map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand])} />
         </div>
-        <div className="seg" role="group" aria-label="Modo da interface">
-          <button aria-pressed={!advanced} onClick={() => setAdvanced(false)}>Simples</button>
-          <button aria-pressed={advanced} onClick={() => setAdvanced(true)}>Avançado</button>
+        <div className="side end">
+        <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
         </div>
-        <select value={colors} onChange={(e) => setColors(e.target.value)} aria-label="Cores do waterfall" title="Cores do waterfall">
-          {PALETTES.map((p) => <option key={p.id} value={p.id}>Waterfall: {p.name}</option>)}
-        </select>
-        <select value={theme} onChange={(e) => setTheme(e.target.value)} aria-label="Tema">
-          {THEMES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-        <button className="ghost" onClick={() => setEditing(true)}>{myCall || "Configurar"}</button>
       </header>
 
       <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
-        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} />
+        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} />
         <section className="pane">
           <header>
-            <h2>Banda inteira</h2>
+            <h2>{t("pane.band")}</h2>
             <div className="chips">
-              {FILTERS.map(([f, name]) => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{name}</button>)}
+              {FILTERS.map(([f, name]) => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{t(name)}</button>)}
             </div>
-            <button className="ghost" onClick={() => setHistory([])}>Limpar</button>
+            <button className="ghost" onClick={() => setHistory([])}>{t("pane.clear")}</button>
           </header>
-          <DecodeList slots={band} selected={selected} onPick={choose} onReply={reply} empty={history.length ? "Nada com esse filtro ainda." : "Os contatos aparecem aqui a cada 15 segundos."} />
+          <DecodeList slots={band} selected={selected} onPick={choose} onReply={reply} empty={history.length ? t("empty.filter") : t("empty.band")} />
         </section>
         <section className="pane">
           <header>
-            <h2>Sua frequência</h2><span className="raw mono">{rxHz} Hz</span>
-            <button className="ghost" onClick={() => setMineSince(Date.now())}>Limpar</button>
+            <h2>{t("pane.mine")}</h2><span className="raw mono">{rxHz} Hz</span>
+            <button className="ghost" onClick={() => setMineSince(Date.now())}>{t("pane.clear")}</button>
           </header>
-          <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty="Clique no waterfall ou numa estação para escolher onde escutar." />
+          <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
+          <Contacts list={contacts.filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
         </section>
-        <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} power={power} onPower={(v) => {
+        <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={setTxHz} power={power} onPower={(v) => {
           setPower(v);
           api.txGain(v / 100).catch(() => {});
         }} />
@@ -237,20 +315,45 @@ export function App() {
 
       <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir} lastDone={lastDone}
         warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx}
-        policy={policy} onPolicy={setPolicy} wait73={wait73} onWait73={setWait73} />
+        status={
+          <div className="status">
+            <Dot state={!clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok"} text={clockText} />
+            <Dot state={lost ? "bad" : level === null ? "wait" : "ok"} text={audioText} />
+            {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
+          </div>
+        } />
 
       <TipLayer />
-      {settings && (editing || !settings.callsign || !settings.input) && (
-        <Setup initial={settings} onCancel={settings.callsign && settings.input ? () => setEditing(false) : undefined} onDone={async (s) => {
-          setEditing(false);
-          await api.saveSettings(s);
-          setSettings(s);
-          setLost(null);
-          await api.startListening(s.input).catch((err) => setLost(String(err)));
-          if (s.output) await api.openOutput(s.output, power / 100).catch((err) => setTxError(String(err)));
-        }} />
+      {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
+      {settings && (editing || firstRun) && (
+        <SettingsScreen initial={settings} prefs={prefs} tab={editing ?? "station"} firstRun={firstRun}
+          onCancel={() => {
+            setEditing(null);
+            // "Test" may have connected another radio: go back to the one in use
+            if (active?.rig.model) api.rigConnect(active.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
+            else api.rigConnect(NO_RIG).catch(() => {});
+          }}
+          onSave={async (s, p) => {
+            await api.saveSettings(s);
+            setLang(p.lang);
+            storePrefs(p);
+            setPrefs(p);
+            setSettings(s);
+            setEditing(null);
+            await connectRadio(s.radios.find((r) => r.id === s.active) ?? null);
+          }} />
       )}
     </>
+  );
+}
+
+/** A status light; its text shows on hover, and beside it when something is wrong. */
+function Dot({ state, text }: { state: "ok" | "wait" | "warn" | "bad"; text: string }) {
+  return (
+    <span className={`dot ${state}`} role="status" aria-label={text} tabIndex={0}>
+      <i />{state === "bad" || state === "warn" ? <span className="txt">{text}</span> : null}
+      <span className="pop" aria-hidden>{text}</span>
+    </span>
   );
 }
 
@@ -272,8 +375,8 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
           <div className="slot-sep mono">{s.label.replace(/(\d\d)(\d\d)(\d\d)/, "$1:$2:$3")}</div>
           {s.rows.map((r, i) => (
             <div key={i} className={`row${r.tx ? " sent" : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
-              <span />
-              <span className="call">{r.info.call ?? "—"}<span className="where">{r.info.grid ?? ""}</span></span>
+              {r.flag ? <span className={`flag fi fi-${r.flag}`} title={r.country ?? ""} /> : <span />}
+              <span className="call">{r.info.call ?? "—"}<span className="where">{[r.country && countryName(r.country, r.flag), r.info.grid].filter(Boolean).join(" · ")}</span></span>
               <span className={`text mono k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
               {r.tx ? <span className="txmark mono">TX</span> : <Bars snr={r.snr} />}
               {r.tx ? <span className="adv" /> : <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>}
@@ -281,6 +384,33 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
           ))}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Today's last contacts, under "Your frequency". */
+function Contacts({ list, open, onToggle, onLog }: { list: api.Contact[]; open: boolean; onToggle: () => void; onLog: () => void }) {
+  const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+  return (
+    <div className="contacts">
+      <header>
+        <button className="fold" aria-expanded={open} onClick={onToggle}>{t("today.title")} <span className="count">{list.length}</span></button>
+        <button className="ghost" onClick={onLog}>{t("today.seeLog")}</button>
+      </header>
+      {open && (
+        <div className="list">
+          {list.length === 0 && <div className="none">{t("today.none")}</div>}
+          {list.slice(-5).reverse().map((c) => (
+            <div key={c.startMs + c.call} className="contact">
+              <span className="mono time">{hhmm(c.endMs)}</span>
+              {c.flag ? <span className={`flag fi fi-${c.flag}`} title={c.country ?? ""} /> : <span />}
+              <span className="call">{c.call}<span className="where">{[c.country && countryName(c.country, c.flag), c.grid].filter(Boolean).join(" · ")}</span></span>
+              <span className="mono rst" title={t("rst.title")}>{c.rstSent} / {c.rstRcvd}</span>
+              <span className="mono band">{c.band}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -295,86 +425,35 @@ function Bars({ snr }: { snr: number }) {
   );
 }
 
-function InputDrawer({ open, onToggle, level }: { open: boolean; onToggle: () => void; level: number | null }) {
+function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz }: { open: boolean; onToggle: () => void; level: number | null; avg: number | null; rxHz: number; onRxHz: (hz: number) => void }) {
   const pct = (db: number) => `${(Math.min(db, LEVEL_MAX) / LEVEL_MAX) * 100}%`;
-  const hint = level === null ? "sem sinal" : level < LEVEL_LOW ? "baixo" : level > LEVEL_HIGH ? "alto demais" : "bom";
+  const hint = level === null ? "none" : level < LEVEL_LOW ? "low" : level > LEVEL_HIGH ? "high" : "good";
   return (
     <aside className={`drawer left${open ? "" : " closed"}`}>
       <div className="drawer-body">
         <div className="lv">
-          <h3>Entrada</h3>
+          <h3>{t("rx.title")}</h3>
           <div className="gauge">
             <div className="meterv">
               <div className="zone" style={{ bottom: pct(LEVEL_LOW), height: `calc(${pct(LEVEL_HIGH)} - ${pct(LEVEL_LOW)})` }} />
               <div className={`fill${level !== null && level > LEVEL_HIGH ? " hot" : level !== null && level < LEVEL_LOW ? " low" : ""}`} style={{ height: pct(level ?? 0) }} />
             </div>
+            <div className="marks">
+              <i className="tri ideal" style={{ bottom: pct(LEVEL_IDEAL) }} title={t("rx.ideal", { db: LEVEL_IDEAL })} />
+              {avg !== null && <i className="tri avg" style={{ bottom: pct(avg) }} title={t("rx.avg", { db: Math.round(avg) })} />}
+            </div>
           </div>
           <span className="val">{level === null ? "--" : Math.round(level)} dB</span>
-          <span className={`hint ${hint === "bom" ? "ok" : "bad"}`}>{hint}</span>
+          <span className={`hint ${hint === "good" ? "ok" : "bad"}`}>{t(`rx.${hint}`)}</span>
+          <HzField label={t("tune.rx")} value={rxHz} onChange={onRxHz} />
         </div>
       </div>
       <button className="ftab" onClick={onToggle} aria-expanded={open}>
         <span className="chev">{open ? "‹" : "›"}</span>
-        <span className="lbl">Entrada</span>
+        <span className="lbl">{t("rx.title")}</span>
+        {!open && <span className="lbl tabhz mono">{rxHz} Hz</span>}
       </button>
     </aside>
-  );
-}
-
-function Setup({ initial, onDone, onCancel }: { initial: api.Settings; onDone: (s: api.Settings) => Promise<void>; onCancel?: () => void }) {
-  const [callsign, setCallsign] = useState(initial.callsign);
-  const [input, setInput] = useState(initial.input);
-  const [grid, setGrid] = useState(initial.grid);
-  const [output, setOutput] = useState(initial.output);
-  const [outputs, setOutputs] = useState<api.Input[] | null>(null);
-  const [inputs, setInputs] = useState<api.Input[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    api.listInputs().then((l) => {
-      setInputs(l);
-      if (!l.some((i) => i.id === input)) setInput(l[0]?.id ?? "");
-    }).catch((e) => setError(String(e)));
-    api.listOutputs().then((l) => {
-      setOutputs(l);
-      // same sound card as the input is the usual cable to the radio
-      if (!l.some((o) => o.id === output)) setOutput((l.find((o) => o.id === input.replace("alsa_input", "alsa_output")) ?? l[0])?.id ?? "");
-    }).catch((e) => setError(String(e)));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await onDone({ callsign: callsign.trim().toUpperCase(), grid: grid.trim().toUpperCase(), input, output });
-    } catch (err) {
-      setError(String(err));
-    }
-  };
-  return (
-    <div className="setup" onKeyDown={(e) => e.key === "Escape" && onCancel?.()}>
-      <form onSubmit={submit}>
-        <h2>{onCancel ? "Configurações" : "Vamos começar"}</h2>
-        <p>Seu indicativo serve para destacar quem chamou você.</p>
-        <label>Seu indicativo<input className="mono" value={callsign} onChange={(e) => setCallsign(e.target.value)} placeholder="PY2ABC" required autoFocus /></label>
-        <label>Seu grid (localizador)<input className="mono" value={grid} onChange={(e) => setGrid(e.target.value)} placeholder="GG66" pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?" title="4 ou 6 caracteres, ex.: GG66 ou GG66AB" /></label>
-        <label>De onde vem o áudio do rádio
-          <select value={input} onChange={(e) => setInput(e.target.value)} required>
-            {inputs === null && <option>Procurando…</option>}
-            {inputs?.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-          </select>
-        </label>
-        <label>Para onde vai o áudio que o rádio transmite
-          <select value={output} onChange={(e) => setOutput(e.target.value)}>
-            {outputs === null && <option>Procurando…</option>}
-            {outputs?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-        </label>
-        {error && <span className="err">{error}</span>}
-        <div className="acts">
-          {onCancel && <button type="button" className="btn plain" onClick={onCancel}>Cancelar</button>}
-          <button className="btn go" disabled={!callsign.trim() || !input}>{onCancel ? "Salvar" : "Começar a ouvir"}</button>
-        </div>
-      </form>
-    </div>
   );
 }
 
@@ -398,7 +477,7 @@ export function TipLayer() {
   const below = tip.y + 80 < window.innerHeight;
   return (
     <span className={`tip tag k-${tip.info.kind}`} role="tooltip" style={below ? { left: x, top: tip.y } : { left: x, bottom: window.innerHeight - tip.y + 30 }}>
-      {tip.info.text}
+      {describe(tip.info)}
     </span>
   );
 }

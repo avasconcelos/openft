@@ -5,9 +5,27 @@ import type { Slot } from "./history";
 export interface Settings {
   callsign: string;
   grid: string;
+  radios: Radio[];
+  /** Id of the radio in use. */
+  active: string;
+}
+/** One radio: how openft hears it, feeds it and controls it. */
+export interface Radio {
+  id: string;
+  /** Nickname; empty until the user names it. */
+  name: string;
+  /** Audio from the radio (RX). */
   input: string;
-  /** Output that feeds the radio. */
+  /** Audio to the radio (TX); empty = listen only. */
   output: string;
+  rig: RigSettings;
+}
+export interface RigSettings {
+  /** Hamlib model number; 2 = a rigctld already running. */
+  model: number;
+  /** Serial port, or "host:port" for model 2. */
+  port: string;
+  baud: number;
 }
 export interface Input {
   id: string;
@@ -16,7 +34,8 @@ export interface Input {
 export interface Clock {
   /** null when the clock could not be checked */
   ok: boolean | null;
-  text: string;
+  /** Seconds the computer clock is off (positive = behind). */
+  offsetS: number | null;
 }
 export type RxEvent =
   | { kind: "level"; db: number }
@@ -41,9 +60,45 @@ export const openOutput = (output: string, gain: number) => invoke<void>("open_o
 export const txStart = (message: string, freq: number, even: boolean) => invoke<void>("tx_start", { message, freq, even });
 /** Auto-sequence: changes the message, never starts a transmission. */
 export const txUpdate = (message: string) => invoke<void>("tx_update", { message });
+/** Closes the output to the radio; stops any transmission. */
+export const closeOutput = () => invoke<void>("close_output");
 export const txHalt = () => invoke<void>("tx_halt");
 export const txGain = (gain: number) => invoke<void>("tx_gain", { gain });
 export const onTx = (f: (e: TxEvent) => void) => listen<TxEvent>("tx", (e) => f(e.payload));
 
 export const onRx = (f: (e: RxEvent) => void) => listen<RxEvent>("rx", (e) => f(e.payload));
 export const onClock = (f: (c: Clock) => void) => listen<Clock>("clock", (e) => f(e.payload));
+
+export interface Contact {
+  call: string;
+  grid: string | null;
+  band: string;
+  freqHz: number;
+  mode: string;
+  rstSent: string;
+  rstRcvd: string;
+  startMs: number;
+  endMs: number;
+  myCall: string;
+  myGrid: string;
+  country?: string | null;
+  flag?: string | null;
+}
+export const logContact = (contact: Contact) => invoke<Contact>("log_contact", { contact });
+export const getLog = () => invoke<Contact[]>("get_log");
+/** Copies the log to `path`; resolves to the number of contacts. */
+export const exportLog = (path: string) => invoke<number>("export_log", { path });
+/** Replaces the whole log (after an edit or delete); resolves to it as saved. */
+export const saveLog = (contacts: Contact[]) => invoke<Contact[]>("save_log", { contacts });
+export const importLog = (path: string) => invoke<{ added: number; skipped: number }>("import_log", { path });
+
+export type RigEvent =
+  | { kind: "state"; freqHz: number; mode: string }
+  | { kind: "lost"; reason: string };
+export const rigModels = () => invoke<{ id: number; maker: string; name: string }[]>("rig_models");
+export const rigPorts = () => invoke<{ path: string; name: string }[]>("rig_ports");
+/** Connects (model 0 disconnects); resolves to the first reading. */
+export const rigConnect = (rig: RigSettings) => invoke<RigEvent | null>("rig_connect", { rig });
+/** Tunes the radio. Never transmits. */
+export const rigSetFreq = (hz: number) => invoke<void>("rig_set_freq", { hz });
+export const onRig = (f: (e: RigEvent) => void) => listen<RigEvent>("rig", (e) => f(e.payload));

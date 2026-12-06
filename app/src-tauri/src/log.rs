@@ -1,0 +1,404 @@
+//! Contact log, kept as an ADIF file: the format every logger imports.
+
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// One finished contact.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Contact {
+    pub call: String,
+    pub grid: Option<String>,
+    /// Band name, e.g. "20m".
+    pub band: String,
+    /// Radio frequency (dial + audio), Hz.
+    pub freq_hz: f64,
+    pub mode: String,
+    pub rst_sent: String,
+    pub rst_rcvd: String,
+    /// Start and end, ms since the Unix epoch (UTC).
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub my_call: String,
+    pub my_grid: String,
+    /// Country of `call` (cty.dat name), filled in when logged.
+    #[serde(default)]
+    pub country: Option<String>,
+    /// Its flag code (flag-icons).
+    #[serde(default)]
+    pub flag: Option<String>,
+    /// Fields openft does not use (comments, QSL...), kept as they came.
+    #[serde(default)]
+    pub extra: Vec<(String, String)>,
+}
+
+/// ADIF fields openft reads into [`Contact`]; the rest go to `extra`.
+const KNOWN: [&str; 14] = [
+    "CALL",
+    "GRIDSQUARE",
+    "MODE",
+    "RST_SENT",
+    "RST_RCVD",
+    "QSO_DATE",
+    "TIME_ON",
+    "QSO_DATE_OFF",
+    "TIME_OFF",
+    "BAND",
+    "FREQ",
+    "STATION_CALLSIGN",
+    "MY_GRIDSQUARE",
+    "COUNTRY",
+];
+
+const HEADER: &str = "openft contact log\n<ADIF_VER:5>3.1.4\n<PROGRAMID:6>openft\n<EOH>\n";
+
+/// Days since 1970-01-01 to (year, month, day). Howard Hinnant's algorithm.
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = i64::from(m);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// ("YYYYMMDD", "HHMMSS") in UTC.
+fn date_time(ms: i64) -> (String, String) {
+    let s = ms.div_euclid(1000);
+    let (y, m, d) = civil(s.div_euclid(86_400));
+    let t = s.rem_euclid(86_400);
+    (
+        format!("{y:04}{m:02}{d:02}"),
+        format!("{:02}{:02}{:02}", t / 3600, t % 3600 / 60, t % 60),
+    )
+}
+
+fn to_ms(date: &str, time: &str) -> Option<i64> {
+    let n = |s: &str, a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
+    let days = days_from_civil(n(date, 0, 4)?, n(date, 4, 6)? as u32, n(date, 6, 8)? as u32);
+    let secs = n(time, 0, 2)? * 3600 + n(time, 2, 4)? * 60 + n(time, 4, 6).unwrap_or(0);
+    Some((days * 86_400 + secs) * 1000)
+}
+
+fn field(out: &mut String, name: &str, value: &str) {
+    if !value.is_empty() {
+        out.push_str(&format!("<{name}:{}>{value} ", value.chars().count()));
+    }
+}
+
+/// One ADIF record, ending with `<EOR>` and a newline.
+pub fn to_adif(c: &Contact) -> String {
+    let (qso_date, time_on) = date_time(c.start_ms);
+    let (date_off, time_off) = date_time(c.end_ms);
+    let mut r = String::new();
+    field(&mut r, "CALL", &c.call);
+    field(&mut r, "GRIDSQUARE", c.grid.as_deref().unwrap_or(""));
+    field(&mut r, "MODE", &c.mode);
+    field(&mut r, "RST_SENT", &c.rst_sent);
+    field(&mut r, "RST_RCVD", &c.rst_rcvd);
+    field(&mut r, "QSO_DATE", &qso_date);
+    field(&mut r, "TIME_ON", &time_on);
+    field(&mut r, "QSO_DATE_OFF", &date_off);
+    field(&mut r, "TIME_OFF", &time_off);
+    field(&mut r, "BAND", &c.band);
+    field(&mut r, "FREQ", &format!("{:.6}", c.freq_hz / 1e6));
+    field(&mut r, "STATION_CALLSIGN", &c.my_call);
+    field(&mut r, "MY_GRIDSQUARE", &c.my_grid);
+    field(&mut r, "COUNTRY", c.country.as_deref().unwrap_or(""));
+    for (k, v) in &c.extra {
+        field(&mut r, k, v);
+    }
+    r.push_str("<EOR>\n");
+    r
+}
+
+/// Fields of each record in an ADIF text, names in upper case.
+fn records(text: &str) -> Vec<Vec<(String, String)>> {
+    let body = match text.to_ascii_uppercase().find("<EOH>") {
+        Some(i) => &text[i + 5..],
+        None if text.starts_with('<') => text,
+        None => return Vec::new(),
+    };
+    let (mut out, mut cur, mut rest) = (Vec::new(), Vec::new(), body);
+    while let Some(open) = rest.find('<') {
+        let Some(close) = rest[open..].find('>') else {
+            break;
+        };
+        let tag = &rest[open + 1..open + close];
+        rest = &rest[open + close + 1..];
+        let mut parts = tag.split(':');
+        let name = parts.next().unwrap_or("").to_ascii_uppercase();
+        if name == "EOR" {
+            out.push(std::mem::take(&mut cur));
+            continue;
+        }
+        let len: usize = parts.next().and_then(|l| l.parse().ok()).unwrap_or(0);
+        let value: String = rest.chars().take(len).collect();
+        rest = &rest[value.len()..];
+        cur.push((name, value));
+    }
+    out
+}
+
+/// Contacts in an ADIF text. Records without a call or a date are skipped.
+pub fn parse(text: &str) -> Vec<Contact> {
+    records(text)
+        .into_iter()
+        .filter_map(|r| {
+            let get = |n: &str| r.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
+            let start_ms = to_ms(&get("QSO_DATE")?, &get("TIME_ON").unwrap_or_default())?;
+            let end_ms = get("QSO_DATE_OFF")
+                .zip(get("TIME_OFF"))
+                .and_then(|(d, t)| to_ms(&d, &t))
+                .unwrap_or(start_ms);
+            let call = get("CALL")?.to_uppercase();
+            let country = openft_core::country_of(&call);
+            Some(Contact {
+                grid: get("GRIDSQUARE"),
+                band: get("BAND").unwrap_or_default().to_lowercase(),
+                freq_hz: get("FREQ")
+                    .and_then(|f| f.parse::<f64>().ok())
+                    .map_or(0.0, |f| f * 1e6),
+                mode: get("MODE").unwrap_or_default(),
+                rst_sent: get("RST_SENT").unwrap_or_default(),
+                rst_rcvd: get("RST_RCVD").unwrap_or_default(),
+                start_ms,
+                end_ms,
+                my_call: get("STATION_CALLSIGN").unwrap_or_default(),
+                my_grid: get("MY_GRIDSQUARE").unwrap_or_default(),
+                country: get("COUNTRY").or_else(|| country.map(|c| c.name.clone())),
+                flag: country.and_then(|c| c.flag.clone()),
+                extra: r
+                    .iter()
+                    .filter(|(k, _)| !KNOWN.contains(&k.as_str()))
+                    .cloned()
+                    .collect(),
+                call,
+            })
+        })
+        .collect()
+}
+
+/// Adds `c` to the log at `path`, creating it with a header if needed.
+pub fn append(path: &Path, c: &Contact) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let new = !path.exists();
+    let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+    if new {
+        f.write_all(HEADER.as_bytes())?;
+    }
+    f.write_all(to_adif(c).as_bytes())
+}
+
+/// Fills in country and flag from the call (after an edit).
+pub fn with_country(mut c: Contact) -> Contact {
+    c.call = c.call.trim().to_uppercase();
+    let country = openft_core::country_of(&c.call);
+    c.country = country.map(|x| x.name.clone());
+    c.flag = country.and_then(|x| x.flag.clone());
+    c
+}
+
+/// Replaces the log at `path` with `contacts`. The old log is kept as
+/// `log.adi.bak`, and the new one is written aside first so a crash
+/// never leaves half a log.
+pub fn write_all(path: &Path, contacts: &[Contact]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut text = HEADER.to_string();
+    for c in contacts {
+        text.push_str(&to_adif(c));
+    }
+    let tmp = path.with_extension("adi.tmp");
+    std::fs::write(&tmp, text)?;
+    if path.exists() {
+        std::fs::copy(path, path.with_extension("adi.bak"))?;
+    }
+    std::fs::rename(tmp, path)
+}
+
+/// Same contact: same call, band and mode, started in the same minute.
+fn same(a: &Contact, b: &Contact) -> bool {
+    a.call == b.call
+        && a.band == b.band
+        && a.mode.eq_ignore_ascii_case(&b.mode)
+        && a.start_ms.div_euclid(60_000) == b.start_ms.div_euclid(60_000)
+}
+
+/// Adds the contacts of `adif` that are not in the log yet.
+/// Returns (added, already there).
+pub fn import(path: &Path, adif: &str) -> std::io::Result<(usize, usize)> {
+    let mut log = read(path)?;
+    let (mut added, mut skipped) = (0, 0);
+    for c in parse(adif) {
+        if log.iter().any(|l| same(l, &c)) {
+            skipped += 1;
+        } else {
+            log.push(c);
+            added += 1;
+        }
+    }
+    if added > 0 {
+        log.sort_by_key(|c| c.start_ms);
+        write_all(path, &log)?;
+    }
+    Ok((added, skipped))
+}
+
+/// Every contact in the log at `path` (none if there is no log yet).
+pub fn read(path: &Path) -> std::io::Result<Vec<Contact>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(parse(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contact() -> Contact {
+        Contact {
+            call: "K1ABC".into(),
+            grid: Some("FN42".into()),
+            band: "20m".into(),
+            freq_hz: 14_075_512.0,
+            mode: "FT8".into(),
+            rst_sent: "-07".into(),
+            rst_rcvd: "+02".into(),
+            start_ms: 1_765_000_005_000, // 2025-12-06 05:46:45 UTC
+            end_ms: 1_765_000_065_000,
+            my_call: "PY4KS".into(),
+            my_grid: "GH80AC".into(),
+            country: Some("United States".into()),
+            flag: Some("us".into()),
+            extra: Vec::new(),
+        }
+    }
+
+    fn temp_log(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("openft-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("log.adi")
+    }
+
+    #[test]
+    fn import_skips_contacts_already_logged_and_keeps_unknown_fields() {
+        let path = temp_log("import");
+        append(&path, &contact()).unwrap();
+        // same contact 20 s later in the minute, plus a new one with a comment
+        let other = "<EOH>\n<CALL:5>K1ABC <QSO_DATE:8>20251206 <TIME_ON:6>054655 <BAND:3>20m <MODE:3>FT8 <EOR>\n\
+                     <CALL:5>PT7PT <QSO_DATE:8>20251205 <TIME_ON:4>1803 <BAND:3>40m <MODE:3>FT8 <COMMENT:7>tnx Zé! <EOR>";
+        assert_eq!(import(&path, other).unwrap(), (1, 1));
+        let log = read(&path).unwrap();
+        assert_eq!(
+            log.iter().map(|c| c.call.as_str()).collect::<Vec<_>>(),
+            ["PT7PT", "K1ABC"]
+        );
+        assert_eq!(
+            log[0].extra,
+            [("COMMENT".to_string(), "tnx Zé!".to_string())]
+        );
+        assert!(to_adif(&log[0]).contains("<COMMENT:7>tnx Zé!"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn rewrite_keeps_a_backup() {
+        let path = temp_log("rewrite");
+        append(&path, &contact()).unwrap();
+        let edited = with_country(Contact {
+            call: "ja1xyz".into(),
+            ..contact()
+        });
+        write_all(&path, &[edited]).unwrap();
+        let log = read(&path).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].call, "JA1XYZ");
+        assert_eq!(log[0].flag.as_deref(), Some("jp"));
+        assert_eq!(
+            read(&path.with_extension("adi.bak")).unwrap()[0].call,
+            "K1ABC"
+        );
+        write_all(&path, &[]).unwrap();
+        assert!(read(&path).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn writes_standard_fields() {
+        let r = to_adif(&contact());
+        for f in [
+            "<CALL:5>K1ABC",
+            "<GRIDSQUARE:4>FN42",
+            "<MODE:3>FT8",
+            "<RST_SENT:3>-07",
+            "<RST_RCVD:3>+02",
+            "<QSO_DATE:8>20251206",
+            "<TIME_ON:6>054645",
+            "<TIME_OFF:6>054745",
+            "<BAND:3>20m",
+            "<FREQ:9>14.075512",
+            "<STATION_CALLSIGN:5>PY4KS",
+            "<MY_GRIDSQUARE:6>GH80AC",
+        ] {
+            assert!(r.contains(f), "{f} missing in {r}");
+        }
+        assert!(r.ends_with("<EOR>\n"));
+    }
+
+    #[test]
+    fn reads_back_what_it_writes() {
+        let dir = std::env::temp_dir().join(format!("openft-log-{}", std::process::id()));
+        let path = dir.join("log.adi");
+        let _ = std::fs::remove_file(&path);
+        assert!(read(&path).unwrap().is_empty());
+        append(&path, &contact()).unwrap();
+        let mut second = contact();
+        second.call = "JA1XYZ".into();
+        second.grid = None;
+        second.country = None;
+        append(&path, &second).unwrap();
+        let log = read(&path).unwrap();
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0], contact());
+        assert_eq!(log[1].call, "JA1XYZ");
+        assert_eq!(log[1].country.as_deref(), Some("Japan"));
+        assert_eq!(log[1].grid, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reads_other_loggers_files() {
+        let text = "header text\n<adif_ver:5>3.1.0 <eoh>\n<call:5>pt7pt <qso_date:8>20261205\n<time_on:4>1803 <band:3>40M <mode:3>FT8 <eor>\n<call:4>XXXX <eor>";
+        let log = parse(text);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].call, "PT7PT");
+        assert_eq!(log[0].band, "40m");
+        assert_eq!(log[0].flag.as_deref(), Some("br"));
+        assert_eq!(
+            date_time(log[0].start_ms),
+            ("20261205".into(), "180300".into())
+        );
+    }
+}
