@@ -287,6 +287,7 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .settings label.check { flex-direction:row; align-items:center; gap:8px; }
 .settings small { color:var(--muted); font-size:12px; margin-top:-2px; }
 .settings input:not([type="checkbox"]), .settings select { background-color:var(--surface); border:1px solid var(--line); border-radius:7px; padding:7px 9px; font-size:14px; color:var(--text); }
+.settings select { padding-right:30px; background-position:right 11px center; }
 .settings .seg { align-self:flex-start; }
 .settings .radios { display:flex; flex-wrap:wrap; gap:6px; }
 .settings .radios button { border:1px solid var(--line); background:none; border-radius:8px; padding:6px 12px; cursor:pointer; color:var(--muted); font-size:14px; }
@@ -350,7 +351,7 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 
 /* log: filters, selection, virtual rows, import */
 .logview .filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:9px 18px; border-bottom:1px solid var(--line); }
-.logview .filters select, .logview .filters input[type="date"] { background-color:var(--bg); border:1px solid var(--line); border-radius:7px; padding:5px 8px; color:var(--text); font-size:13px; }
+.logview .filters input[type="date"] { background-color:var(--bg); border:1px solid var(--line); border-radius:7px; padding:5px 8px; color:var(--text); font-size:13px; color-scheme:dark; }
 .logview .filters label { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); }
 .logview .chip { border:1px solid var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); color:var(--text); border-radius:999px; padding:3px 11px; cursor:pointer; font-size:13px; }
 .logview header .menu > .ghost { margin-left:0; }
@@ -372,3 +373,8 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration:2.4s; } }
 .logview .ghost.danger { color:var(--me); border-color:color-mix(in srgb, var(--me) 50%, var(--line)); }
 .logview .report p { margin:0 0 16px; color:var(--muted); font-size:14px; line-height:1.45; }
+
+/* themed select (menu) */
+.pick.select { font-weight:400; font-size:13px; padding:5px 10px; background:var(--bg); max-width:240px; }
+.pick.select .cur { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.menu [role="menu"] { max-height:min(60vh, 420px); overflow-y:auto; }
