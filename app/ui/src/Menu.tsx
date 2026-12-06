@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "./i18n";
 
 /** A menu entry: [text, action, checked?], or "-" for a separator. */
@@ -84,6 +84,25 @@ export function Select({ value, options, onChange, label, search = false, wide =
   const chosen = options.find((o): o is Choice => Array.isArray(o) && o[0] === value);
   const current = chosen?.[1] ?? (value || placeholder || "");
   const close = () => { setOpen(false); setQ(""); };
+  // the list floats over everything, so a scrolling form or modal never cuts it;
+  // it opens upwards when there is more room above
+  const [place, setPlace] = useState<CSSProperties>({});
+  useLayoutEffect(() => {
+    if (!open) return;
+    const r = box.current!.querySelector(".pick")!.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    const up = below < 260 && r.top > below;
+    setPlace({
+      position: "fixed", left: r.left, right: "auto", transform: "none", minWidth: r.width, zIndex: 60,
+      top: up ? "auto" : r.bottom + 6, bottom: up ? window.innerHeight - r.top + 6 : "auto",
+      maxHeight: Math.min(420, (up ? r.top : below) - 16),
+    });
+    // a scroll or resize elsewhere would leave it floating in the wrong place
+    const away = (e: Event) => !(e.target instanceof Node && box.current?.querySelector('[role="menu"]')?.contains(e.target)) && close();
+    window.addEventListener("scroll", away, true);
+    window.addEventListener("resize", away);
+    return () => { window.removeEventListener("scroll", away, true); window.removeEventListener("resize", away); };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (v: string) => { close(); onChange(v); box.current?.querySelector<HTMLButtonElement>(".pick")?.focus(); };
   useEffect(() => {
     if (!open) return;
@@ -115,7 +134,7 @@ export function Select({ value, options, onChange, label, search = false, wide =
         <span className="cur">{current}</span>{chosen?.[2]?.note && <small className="note">{chosen[2].note}</small>}<span className="chev" aria-hidden>▾</span>
       </button>
       {open && (
-        <div role="menu" aria-label={label}>
+        <div role="menu" aria-label={label} style={place}>
           {search && <input className="find" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("sel.find")} aria-label={t("sel.find")} />}
           {shown.map((o, i) => Array.isArray(o) ? (
             <button type="button" key={i} role="menuitemradio" aria-checked={o[0] === value} onClick={() => pick(o[0])}>

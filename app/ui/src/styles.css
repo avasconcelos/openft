@@ -510,7 +510,7 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard header small { color:var(--muted); flex:1; }
 .wizard header .close { padding:2px 8px; }
 /* not scrolling: a drop-down list must be able to open past the bottom */
-.wizard section { flex:1; display:flex; flex-direction:column; gap:18px; padding:12px 28px 24px; }
+.wizard section { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:18px; padding:12px 28px 24px; }
 .wizard .field { display:grid; gap:6px; }
 .wizard .menu [role="menu"] { max-height:min(40vh, 300px); }
 .wizard h3 { margin:0; font-size:24px; font-weight:600; color:var(--text); }
@@ -529,7 +529,7 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard .cards button { width:100%; display:grid; grid-template-columns:1fr 180px; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); cursor:pointer; font:inherit; text-align:left; }
 .wizard .cards button[aria-pressed="true"] { border-color:var(--accent); }
 .wizard .summary { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
-.wizard footer { display:flex; align-items:center; gap:8px; padding:14px 28px; border-top:1px solid var(--line); }
+.wizard footer { flex:none; display:flex; align-items:center; gap:8px; padding:14px 28px; border-top:1px solid var(--line); }
 .wizard footer span { flex:1; }
 .wizard footer .link { border:0; background:none; color:var(--muted); text-decoration:underline; padding-left:0; }
 .wzmeter { display:grid; grid-template-columns:1fr auto; align-items:center; gap:8px; }
@@ -574,3 +574,4 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard details.checks summary::after { content:" ▾"; color:var(--muted); font-size:11px; }
 .wizard details.checks[open] summary::after { content:" ▴"; }
 .wizard .portpick { display:grid; grid-template-columns:1fr 160px; gap:12px; max-width:560px; }
+.wizard section > * { flex-shrink:0; }
