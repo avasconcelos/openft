@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "./i18n";
 
 /** A menu entry: [text, action, checked?], or "-" for a separator. */
@@ -42,8 +42,11 @@ export function Menu({ label, items, align = "right", className = "ghost", title
   );
 }
 
+/** Extra lines of a choice: a grey note on the right, a warning below. */
+export interface OptExtra { note?: string; warn?: string }
 /** A choice, or a heading that groups the choices after it. */
-export type Opt = [value: string, text: string] | { group: string };
+export type Opt = [value: string, text: string, extra?: OptExtra] | { group: string };
+type Choice = Exclude<Opt, { group: string }>;
 
 /** Choices whose text has `q`, with the headings of their groups. */
 export function filterOpts(options: Opt[], q: string): Opt[] {
@@ -78,8 +81,28 @@ export function Select({ value, options, onChange, label, search = false, wide =
   const [q, setQ] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const shown = useMemo(() => filterOpts(options, q), [options, q]);
-  const current = options.find((o): o is [string, string] => Array.isArray(o) && o[0] === value)?.[1] ?? (value || placeholder || "");
+  const chosen = options.find((o): o is Choice => Array.isArray(o) && o[0] === value);
+  const current = chosen?.[1] ?? (value || placeholder || "");
   const close = () => { setOpen(false); setQ(""); };
+  // the list floats over everything, so a scrolling form or modal never cuts it;
+  // it opens upwards when there is more room above
+  const [place, setPlace] = useState<CSSProperties>({});
+  useLayoutEffect(() => {
+    if (!open) return;
+    const r = box.current!.querySelector(".pick")!.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    const up = below < 260 && r.top > below;
+    setPlace({
+      position: "fixed", left: r.left, right: "auto", transform: "none", minWidth: r.width, zIndex: 60,
+      top: up ? "auto" : r.bottom + 6, bottom: up ? window.innerHeight - r.top + 6 : "auto",
+      maxHeight: Math.min(420, (up ? r.top : below) - 16),
+    });
+    // a scroll or resize elsewhere would leave it floating in the wrong place
+    const away = (e: Event) => !(e.target instanceof Node && box.current?.querySelector('[role="menu"]')?.contains(e.target)) && close();
+    window.addEventListener("scroll", away, true);
+    window.addEventListener("resize", away);
+    return () => { window.removeEventListener("scroll", away, true); window.removeEventListener("resize", away); };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (v: string) => { close(); onChange(v); box.current?.querySelector<HTMLButtonElement>(".pick")?.focus(); };
   useEffect(() => {
     if (!open) return;
@@ -94,7 +117,7 @@ export function Select({ value, options, onChange, label, search = false, wide =
     if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key === "Enter" && (e.target as HTMLElement).classList.contains("find")) {
       e.preventDefault();
-      const first = shown.find((o): o is [string, string] => Array.isArray(o));
+      const first = shown.find((o): o is Choice => Array.isArray(o));
       if (first) pick(first[0]);
       return;
     }
@@ -108,14 +131,16 @@ export function Select({ value, options, onChange, label, search = false, wide =
   return (
     <div className={`menu left${wide ? " wide" : ""}`} ref={box} onKeyDown={keys}>
       <button type="button" className="pick select" aria-haspopup="menu" aria-expanded={open} aria-label={`${label}: ${current}`} title={label} onClick={() => (open ? close() : setOpen(true))}>
-        <span className="cur">{current}</span><span className="chev" aria-hidden>▾</span>
+        <span className="cur">{current}</span>{chosen?.[2]?.note && <small className="note">{chosen[2].note}</small>}<span className="chev" aria-hidden>▾</span>
       </button>
       {open && (
-        <div role="menu" aria-label={label}>
+        <div role="menu" aria-label={label} style={place}>
           {search && <input className="find" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("sel.find")} aria-label={t("sel.find")} />}
           {shown.map((o, i) => Array.isArray(o) ? (
             <button type="button" key={i} role="menuitemradio" aria-checked={o[0] === value} onClick={() => pick(o[0])}>
               <span className="check" aria-hidden>{o[0] === value ? "✓" : ""}</span>{o[1]}
+              {o[2]?.note && <small className="note">{o[2].note}</small>}
+              {o[2]?.warn && <small className="warn">{o[2].warn}</small>}
             </button>
           ) : <div key={i} className="group" role="presentation">{o.group}</div>)}
           {shown.length === 0 && <div className="none">{t("sel.none")}</div>}

@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import * as api from "./api";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { deviceLabel, takeOver, usedBy } from "./devices";
+import { Wizard } from "./Wizard";
+import { copyText, ReportBox } from "./Report";
 import { LANGS, t, type Key, type Lang } from "./i18n";
 import type { CqPolicy } from "./qso";
 import { Menu, Select } from "./Menu";
@@ -78,12 +82,13 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     initial.radios.length ? initial : { ...initial, radios: [{ id: "1", name: "", input: "", output: "", rig: NO_RIG }], active: "1", share: initial.share ?? { targets: [], acceptReplies: false }, psk: initial.psk ?? { enabled: true } });
   const om = s.omlog ?? NO_OMLOG;
   const [diag, setDiag] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ text: string; path: string } | null>(null);
   const copyDiag = async () => {
     setDiag(t("set.diagWorking"));
     try {
       const [text, path] = await api.diagnostics(`${navigator.userAgent} ${window.screen.width}x${window.screen.height}`);
-      const copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
-      setDiag(copied ? t("set.diagCopied", { path }) : t("set.diagSaved", { path }));
+      if (await copyText(text)) setDiag(t("set.diagCopied", { path }));
+      else { setDiag(null); setShown({ text, path }); }
     } catch (e) {
       setDiag(humanError(e));
     }
@@ -111,7 +116,8 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     api.listOutputs().then(setOutputs).catch((e) => setError(humanError(e)));
     api.findOmIngestion().then(setIngestion).catch(() => {});
     api.findWsjtx().then((w) => setWsjtx(w && (w.callsign || w.rigModel) ? w : null)).catch(() => {});
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && onCancel();
+    // Escape inside the "new radio" assistant closes only the assistant
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && !document.querySelector(".wzback, .reportback") && onCancel();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -132,11 +138,32 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
 
   const radio = s.radios.find((r) => r.id === editing) ?? s.radios[0];
   const setRadio = (patch: Partial<api.Radio>) => setS({ ...s, radios: s.radios.map((r) => (r.id === radio.id ? { ...r, ...patch } : r)) });
+  /** A device as the lists show it: its own name, and the radio using it in brackets. */
+  const device = (kind: api.DeviceKind, id: string, sysName: string): [string] => [deviceLabel(s.radios, kind, id, sysName)];
+  /** Picks a device for this radio; one another radio uses is taken from it only if the user agrees. */
+  const pick = async (kind: api.DeviceKind, id: string, rest?: Partial<api.Radio>) => {
+    const by = usedBy(s.radios, radio.id, kind, id);
+    if (by && !(await ask(t(kind === "cat" ? "dev.takePort" : "dev.takeCard", { r: by }), { title: t("dev.takeTitle"), kind: "warning", okLabel: t("dev.takeOk"), cancelLabel: t("set.cancel") }))) return;
+    const radios = takeOver(s.radios, radio.id, kind, id);
+    setS({ ...s, radios: rest ? radios.map((r) => (r.id === radio.id ? { ...r, ...rest, rig: { ...(rest.rig ?? r.rig), port: r.rig.port } } : r)) : radios });
+  };
   const add = (from?: api.Radio) => {
     const id = newId();
     const r: api.Radio = from ? { ...from, id, name: t("set.radio.copy", { name: radioName(from, s.radios.indexOf(from)) }) } : { id, name: "", input: "", output: "", rig: NO_RIG };
     setS({ ...s, radios: [...s.radios, r] });
     setEditing(id);
+  };
+  const [wizard, setWizard] = useState(false);
+  const fromWizard = (r: Omit<api.Radio, "id">) => {
+    const id = newId();
+    // the assistant already asked before taking a device from another radio
+    let radios = [...s.radios, { ...r, id }];
+    radios = takeOver(radios, id, "rx", r.input);
+    radios = takeOver(radios, id, "tx", r.output);
+    if (r.rig.port) radios = takeOver(radios, id, "cat", r.rig.port);
+    setS({ ...s, radios });
+    setEditing(id);
+    setWizard(false);
   };
   const remove = () => {
     const rest = s.radios.filter((r) => r.id !== radio.id);
@@ -174,6 +201,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
         {error && <span className="err">{error}</span>}
         {diag && <span className="diag-msg">{diag}</span>}
         <button type="button" className="btn plain" onClick={copyDiag}>{t("set.diag")}</button>
+        {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
         {!firstRun && <button type="button" className="btn plain" onClick={onCancel}>{t("set.cancel")}</button>}
         <button className="btn go" disabled={!ready}>{firstRun ? t("set.start") : t("set.save")}</button>
       </header>
@@ -206,24 +234,29 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
           )}
           {tab === "radios" && radio && (
             <section>
+              {wizard && (
+                <Wizard radios={s.radios} onDone={fromWizard}
+                  onManual={() => { setWizard(false); add(); }} onClose={() => setWizard(false)} />
+              )}
               <div className="radios">
                 {s.radios.map((r, i) => (
                   <button type="button" key={r.id} aria-pressed={r.id === radio.id} onClick={() => setEditing(r.id)}>
                     {radioName(r, i)}{r.id === s.active && <small> · {t("set.radio.inUse")}</small>}
                   </button>
                 ))}
-                <button type="button" className="add" onClick={() => add()}>+ {t("set.radio.add")}</button>
+                <button type="button" className="add" onClick={() => setWizard(true)}>+ {t("set.radio.add")}</button>
               </div>
               <label>{t("set.radio.name")}<input value={radio.name} onChange={(e) => setRadio({ name: e.target.value })} placeholder={t("set.radio.namePh")} /></label>
               <div className="field">{t("set.radio.rx")}
-                <Select wide label={t("set.radio.rx")} value={radio.input} onChange={(input) => setRadio({ input })}
-                  placeholder={inputs === null ? t("set.radio.searching") : ""} options={(inputs ?? []).map((d) => [d.id, d.name])} />
+                <Select wide label={t("set.radio.rx")} value={radio.input} onChange={(input) => pick("rx", input)}
+                  placeholder={inputs === null ? t("set.radio.searching") : ""} options={(inputs ?? []).map((d) => [d.id, ...device("rx", d.id, d.name)])} />
               </div>
               <div className="field">{t("set.radio.tx")}
-                <Select wide label={t("set.radio.tx")} value={radio.output} onChange={(output) => setRadio({ output })}
-                  options={[["", outputs === null ? t("set.radio.searching") : t("set.radio.noTx")], ...(outputs ?? []).map((d): [string, string] => [d.id, d.name])]} />
+                <Select wide label={t("set.radio.tx")} value={radio.output} onChange={(output) => (output ? pick("tx", output) : setRadio({ output }))}
+                  options={[["", outputs === null ? t("set.radio.searching") : t("set.radio.noTx")], ...(outputs ?? []).map((d): [string, string] => [d.id, ...device("tx", d.id, d.name)])]} />
               </div>
-              <RigFields value={radio.rig} onChange={(rig) => setRadio({ rig })} />
+              <RigFields value={radio.rig} onChange={(rig) => (rig.port && rig.port !== radio.rig.port ? pick("cat", rig.port, { rig }) : setRadio({ rig }))}
+                label={(p) => device("cat", p.path, p.name)} />
               <div className="row-acts">
                 <button type="button" className="btn plain" onClick={() => add(radio)}>{t("set.radio.duplicate")}</button>
                 <button type="button" className="btn plain" onClick={remove} disabled={s.radios.length < 2}>{t("set.radio.delete")}</button>

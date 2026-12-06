@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod applog;
+mod detect;
 mod diag;
 mod log;
 mod omlog;
@@ -47,6 +48,8 @@ struct AppState {
     share: Mutex<Option<Arc<share::Share>>>,
     psk: Mutex<Option<Arc<psk::Psk>>>,
     omlog: Mutex<Option<Arc<omlog::Omlog>>>,
+    /// Live levels of sound cards for the setup assistant: set to stop them.
+    meter: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl AppState {
@@ -65,6 +68,7 @@ impl AppState {
 struct InputOut {
     id: String,
     name: String,
+    usb: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -108,6 +112,7 @@ fn list_inputs() -> Result<Vec<InputOut>, String> {
         .map(|d| InputOut {
             id: d.id,
             name: d.name,
+            usb: d.usb_path,
         })
         .collect())
 }
@@ -120,6 +125,7 @@ fn list_outputs() -> Result<Vec<InputOut>, String> {
         .map(|d| InputOut {
             id: d.id,
             name: d.name,
+            usb: d.usb_path,
         })
         .collect())
 }
@@ -218,8 +224,6 @@ fn tx_start(
     })?
 }
 
-/// User action: a steady tone on the transmit frequency, to set the ALC and
-/// check the SWR; ends by itself after 30 s, or with Stop.
 /// One line of "Test without transmitting". `ok`: None when it doesn't apply
 /// or is only advice.
 #[derive(Serialize)]
@@ -290,25 +294,12 @@ async fn tx_check(
     Ok(out)
 }
 
-/// The power a tune uses, as a fraction of the radio's maximum.
-const TUNE_POWER: f32 = 0.1;
-
 /// User action: a steady tone on the transmit frequency, to set the ALC and
-/// check the SWR, at low power; ends by itself after 30 s, or with Stop.
-/// When the radio won't let openft lower its power, it refuses unless
-/// `full_power` (the operator agreed).
+/// check the SWR; ends by itself after a few seconds, or with Stop. openft
+/// never changes the radio's power: the operator lowers it on the radio.
 #[tauri::command]
-fn tx_tune(
-    state: State<AppState>,
-    freq: f32,
-    cat_ptt: bool,
-    full_power: bool,
-) -> Result<(), String> {
-    applog::line(
-        "tx",
-        &format!("tune {freq:.0} Hz cat_ptt={cat_ptt} full_power={full_power}"),
-    );
-    // lock order: transmitter, then rig
+fn tx_tune(state: State<AppState>, freq: f32, cat_ptt: bool) -> Result<(), String> {
+    applog::line("tx", &format!("tune {freq:.0} Hz cat_ptt={cat_ptt}"));
     let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
     let t = transmitter
         .as_ref()
@@ -316,20 +307,6 @@ fn tx_tune(
     if cat_ptt && !t.tx.has_keyer() {
         applog::line("tx", "refused: PTT through CAT, but CAT is not connected");
         return Err("PTT is set to CAT, but the radio is not connected".to_string());
-    }
-    // on the air from here, so the old power is only put back after the tune
-    state.on_air.store(true, Ordering::Relaxed);
-    let lowered = state
-        .rig
-        .lock()
-        .map_err(|e| e.to_string())?
-        .as_ref()
-        .map(|r| r.lower_power(TUNE_POWER));
-    let low = matches!(lowered, Some(Ok(true)));
-    applog::line("tx", &format!("tune power lowered: {lowered:?}"));
-    if !low && !full_power {
-        state.on_air.store(false, Ordering::Relaxed);
-        return Err("the radio does not let openft lower its power".to_string());
     }
     t.tx.tune(freq);
     Ok(())
@@ -503,6 +480,7 @@ fn rig_models() -> Result<Vec<ModelOut>, String> {
 struct PortOut {
     path: String,
     name: String,
+    usb: Option<String>,
 }
 
 /// Serial ports a radio can be on.
@@ -513,6 +491,7 @@ fn rig_ports() -> Vec<PortOut> {
         .map(|p| PortOut {
             path: p.path,
             name: p.name,
+            usb: p.usb,
         })
         .collect()
 }
@@ -563,6 +542,168 @@ fn rig_connect(
     }
     *slot = Some(conn);
     Ok(Some(first))
+}
+
+/// Live level of each input in `ids`, as "meter" events ({ id: dB }) about
+/// six times a second, until [`meter_stop`] or the next `meter_start`. Only
+/// listens: the sound cards are opened for capture.
+#[tauri::command]
+fn meter_start(app: AppHandle, state: State<AppState>, ids: Vec<String>) -> Result<(), String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Some(old) = state
+        .meter
+        .lock()
+        .map_err(|e| e.to_string())?
+        .replace(stop.clone())
+    {
+        old.store(true, Ordering::Relaxed);
+    }
+    std::thread::spawn(move || {
+        let captures: Vec<(String, Capture)> = ids
+            .into_iter()
+            .filter_map(|id| Some((id.clone(), Capture::start(&id).ok()?)))
+            .collect();
+        let mut last: std::collections::HashMap<String, f32> = Default::default();
+        while !stop.load(Ordering::Relaxed) {
+            for (id, c) in &captures {
+                while let Ok(openft_audio::AudioEvent::Block { level_db, .. }) =
+                    c.blocks().try_recv()
+                {
+                    last.insert(id.clone(), level_db);
+                }
+            }
+            let _ = app.emit("meter", &last);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn meter_stop(state: State<AppState>) {
+    if let Some(old) = state.meter.lock().ok().and_then(|mut m| m.take()) {
+        old.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What "Find the radio" found; each part None when not found.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Found {
+    port: Option<String>,
+    baud: Option<u32>,
+    freq_hz: Option<u64>,
+    input: Option<String>,
+    output: Option<String>,
+    how: Option<detect::How>,
+}
+
+/// Finds the CAT port and the sound card of a radio of `model`, without
+/// unplugging anything and without transmitting. Disconnects the radio
+/// openft is using first, so its port can be tried too. `claimed`: inputs
+/// other radios already use.
+#[tauri::command]
+async fn find_radio(
+    state: State<'_, AppState>,
+    model: u32,
+    bauds: Vec<u32>,
+    claimed: Vec<String>,
+) -> Result<Found, String> {
+    free_ports(&state)?;
+    tauri::async_runtime::spawn_blocking(move || find_radio_now(model, &bauds, &claimed))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Lets go of the radio openft is using, so its port can be tried. Refused
+/// while transmitting.
+fn free_ports(state: &AppState) -> Result<(), String> {
+    if state.on_air.load(Ordering::Relaxed) {
+        return Err("openft is transmitting".into());
+    }
+    // lock order: transmitter, then rig
+    let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
+    let mut slot = state.rig.lock().map_err(|e| e.to_string())?;
+    if let Some(t) = transmitter.as_ref() {
+        t.tx.set_keyer(None);
+    }
+    *slot = None;
+    Ok(())
+}
+
+/// Asks a radio of `model` on `port` at `baud` for its frequency; None when
+/// it does not answer. Only reads.
+#[tauri::command]
+async fn probe_port(
+    state: State<'_, AppState>,
+    model: u32,
+    port: String,
+    baud: u32,
+) -> Result<Option<u64>, String> {
+    free_ports(&state)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    tauri::async_runtime::spawn_blocking(move || {
+        detect::probe(model, &port, &[baud], deadline).map(|(_, hz)| hz)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn find_radio_now(model: u32, bauds: &[u32], claimed: &[String]) -> Found {
+    applog::line("detect", &format!("model {model} bauds {bauds:?}"));
+    // each serial device once, under its best name (udev links come first)
+    let mut seen = std::collections::HashSet::new();
+    let ports: Vec<openft_rig::Port> = openft_rig::ports()
+        .into_iter()
+        .filter(|p| {
+            seen.insert(std::fs::canonicalize(&p.path).unwrap_or_else(|_| p.path.clone().into()))
+        })
+        .collect();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let tries: Vec<_> = ports
+        .into_iter()
+        .map(|p| {
+            let bauds = bauds.to_vec();
+            std::thread::spawn(move || (detect::probe(model, &p.path, &bauds, deadline), p))
+        })
+        .collect();
+    let cat = tries
+        .into_iter()
+        .filter_map(|t| t.join().ok())
+        .find_map(|(r, p)| r.map(|(baud, hz)| (p, baud, hz)));
+    let devs = |list: Result<Vec<openft_audio::InputDevice>, _>| -> Vec<detect::Dev> {
+        list.unwrap_or_default()
+            .into_iter()
+            .map(|d| detect::Dev {
+                id: d.id,
+                usb: d.usb_path,
+            })
+            .collect()
+    };
+    let inputs = devs(openft_audio::list_inputs(false));
+    let outputs = devs(openft_audio::list_outputs(false));
+    let cat_usb = cat.as_ref().and_then(|(p, _, _)| p.usb.clone());
+    let pick = detect::pick_audio(cat_usb.as_deref(), &inputs, claimed);
+    let input_usb = pick
+        .as_ref()
+        .and_then(|(id, _)| inputs.iter().find(|d| &d.id == id))
+        .and_then(|d| d.usb.clone());
+    let found = Found {
+        port: cat.as_ref().map(|(p, _, _)| p.path.clone()),
+        baud: cat.as_ref().map(|(_, b, _)| *b),
+        freq_hz: cat.as_ref().map(|(_, _, hz)| *hz),
+        output: input_usb.and_then(|k| detect::output_for(&k, &outputs)),
+        how: pick.as_ref().map(|(_, h)| *h),
+        input: pick.map(|(id, _)| id),
+    };
+    applog::line(
+        "detect",
+        &format!(
+            "found port {:?} baud {:?} input {:?} output {:?} how {:?}",
+            found.port, found.baud, found.input, found.output, found.how
+        ),
+    );
+    found
 }
 
 /// Tunes the radio. Does not transmit.
@@ -808,6 +949,10 @@ fn main() {
             tx_halt,
             tx_tune,
             tx_check,
+            find_radio,
+            probe_port,
+            meter_start,
+            meter_stop,
             tx_gain,
             log_contact,
             get_log,

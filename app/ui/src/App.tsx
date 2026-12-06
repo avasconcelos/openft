@@ -1,6 +1,4 @@
-import { ask } from "@tauri-apps/plugin-dialog";
 import { TxPanel } from "./TxPanel";
-import { checkRows, TxCheck, type Row as CheckRow } from "./TxCheck";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
@@ -9,6 +7,8 @@ import { parse } from "./message";
 import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
+import { Health } from "./Health";
+import type { Status } from "./health-state";
 import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
@@ -75,9 +75,6 @@ export function App() {
   const [tuneUntil, setTuneUntil] = useState<number | null>(null);
   const [meters, setMeters] = useState<api.Meters | null>(null);
   const [clockNow, setClockNow] = useState(Date.now());
-  const tuneAsked = useRef(false);
-  /** "Test without transmitting": null closed, rows null while asking the radio. */
-  const [check, setCheck] = useState<{ rows: CheckRow[] | null } | null>(null);
   const [outputNames, setOutputNames] = useState<Record<string, string>>({});
   const [txLog, setTxLog] = useState<{ slotMs: number; message: string; freq: number }[]>([]);
   const [lastDone, setLastDone] = useState<string | null>(null);
@@ -285,31 +282,6 @@ export function App() {
     return () => clearInterval(id);
   }, [onAirSince]);
   const catPtt = !!active?.rig.model && active.rig.ptt === "cat";
-  const startTune = async () => {
-    if (txBlocked) return setTxError(txBlocked);
-    if (!tuneAsked.current) {
-      const ok = await ask(t("tune.confirm"), { title: t("tune.title"), kind: "warning", okLabel: t("tune.go"), cancelLabel: t("set.cancel") });
-      if (!ok) return;
-      tuneAsked.current = true;
-    }
-    setTxError(null);
-    try {
-      await api.txTune(txHz, catPtt, false);
-    } catch (err) {
-      if (!String(err).includes("does not let openft lower its power")) return setTxError(humanError(err));
-      const full = await ask(t("tune.noLow"), { title: t("tune.title"), kind: "warning", okLabel: t("tune.go"), cancelLabel: t("set.cancel") });
-      if (full) api.txTune(txHz, catPtt, true).catch((e) => setTxError(humanError(e)));
-    }
-  };
-  const runCheck = async () => {
-    setCheck({ rows: null });
-    const facts = { volume: power, clockOk: clock?.ok ?? null, grid: me.grid };
-    try {
-      setCheck({ rows: checkRows(await api.txCheck(!!active?.rig.model, catPtt), facts) });
-    } catch (err) {
-      setCheck({ rows: [{ id: "err", ok: false, text: humanError(err) }, ...checkRows([], facts)] });
-    }
-  };
   const txBlocked =
     !active?.output ? t("block.output") :
     !me.grid ? t("block.grid") :
@@ -401,7 +373,7 @@ export function App() {
     : clock.ok === null ? t("clock.unknown")
     : clock.ok ? t("clock.ok")
     : t((clock.offsetS ?? 0) > 0 ? "clock.behind" : "clock.ahead", { s: Math.abs(clock.offsetS ?? 0).toFixed(1) });
-  // a level off the good zone for ~10 s (not a passing burst) lights the audio dot amber
+  // a level off the good zone for ~10 s (not a passing burst) turns the audio light amber
   const avgLevel = levels.length >= LEVEL_AVG_N ? levels.reduce((a, b) => a + b, 0) / levels.length : null;
   const levelOff = avgLevel === null ? null : avgLevel < LEVEL_LOW ? "audio.low" : avgLevel > LEVEL_HIGH ? "audio.high" : null;
   const audioText = lost ? t("audio.lost") : level === null ? t("audio.waiting")
@@ -431,7 +403,14 @@ export function App() {
             items={bandsFor(mode).map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand])} />
         </div>
         <div className="side end">
-        <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
+        <Health items={[
+          { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
+          { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", text: audioText },
+          ...(active?.rig.model ? [{ id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
+          ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
+          ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
+        ]} />
+        <Menu className="pick" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
         </div>
       </header>
       <UpdateBar busy={!!onAir || !!qso} halt={stopTx} />
@@ -469,21 +448,8 @@ export function App() {
           output={outputNames[active?.output ?? ""] ?? active?.output ?? ""} power={power}
           tuneLeft={tuneUntil !== null ? Math.max(0, Math.ceil((tuneUntil - clockNow) / 1000)) : null} />
       )}
-      {check && onAirSince === null && (
-        <TxCheck rows={check.rows} busy={!check.rows} canTune={!txBlocked}
-          onTune={() => { setCheck(null); startTune(); }} onClose={() => setCheck(null)} />
-      )}
-      <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone} onTune={startTune} canTune={!txBlocked} onCheck={runCheck}
-        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx}
-        status={
-          <div className="status">
-            <Dot state={!clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok"} text={clockText} />
-            <Dot state={lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok"} text={audioText} />
-            {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
-            {pskOn && <Dot state={psk ? "ok" : "wait"} text={pskText(psk, settings!)} />}
-            {om && <Dot state={om.state} text={om.text} />}
-          </div>
-        } />
+      <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone}
+        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} />
 
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
@@ -491,9 +457,8 @@ export function App() {
         <SettingsScreen psk={psk} omlog={omlog} initial={settings} prefs={prefs} tab={editing ?? "station"} firstRun={firstRun}
           onCancel={() => {
             setEditing(null);
-            // "Test" may have connected another radio: go back to the one in use
-            if (active?.rig.model) api.rigConnect(active.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
-            else api.rigConnect(NO_RIG).catch(() => {});
+            // "Test" or the new-radio assistant may have connected another radio: back to the one in use
+            connectRadio(active ?? null);
           }}
           onSave={async (s, p) => {
             await api.saveSettings(s);
@@ -506,16 +471,6 @@ export function App() {
           }} />
       )}
     </>
-  );
-}
-
-/** A status light; its text (even an error) shows only on hover, so the bar stays clean. */
-function Dot({ state, text }: { state: "ok" | "wait" | "warn" | "bad"; text: string }) {
-  return (
-    <span className={`dot ${state}`} role="status" aria-label={text} tabIndex={0}>
-      <i />
-      <span className="pop" aria-hidden>{text}</span>
-    </span>
   );
 }
 

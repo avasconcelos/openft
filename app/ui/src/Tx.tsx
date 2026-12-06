@@ -1,5 +1,4 @@
 import { VSlider } from "./VSlider";
-import type { ReactNode } from "react";
 import { t } from "./i18n";
 import type { Qso } from "./qso";
 import { stepLabel } from "./qso";
@@ -15,16 +14,10 @@ interface BarProps {
   canCq: boolean;
   onCq: () => void;
   onStop: () => void;
-  /** Status lights (clock, audio, radio). */
-  status: ReactNode;
-  onTune: () => void;
-  canTune: boolean;
-  /** "Test without transmitting". */
-  onCheck: () => void;
 }
 
 /** Footer: what the station is doing, the contact steps, and Call/Stop. */
-export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, onTune, canTune, onCheck, status }: BarProps) {
+export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop }: BarProps) {
   const active = !!qso && !qso.done;
   const state = active
     ? qso.dx ? t("qso.with", { dx: qso.dx }) : t("qso.cq")
@@ -53,13 +46,10 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
         )}
       </div>
       <div className="acts">
-        {status}
         {active || onAir ? (
           <button className="btn stop" onClick={onStop}>{t("qso.stop")}</button>
         ) : (
           <>
-            <button className="btn plain" onClick={onCheck} title={t("chk.hint")}>{t("chk.button")}</button>
-            <button className="btn plain tune" onClick={onTune} disabled={!canTune} title={t("tune.hint")}>{t("tune.button")}</button>
             <button className="btn go" onClick={onCq} disabled={!canCq} title={canCq ? "" : warning ?? ""}>{t("qso.callCq")}</button>
           </>
         )}
