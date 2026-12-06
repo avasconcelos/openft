@@ -33,6 +33,8 @@ pub struct Settings {
     pub share: crate::share::ShareSettings,
     /// Reporting heard stations to PSK Reporter.
     pub psk: crate::psk::PskSettings,
+    /// Sending contacts and decodes to om-logger.
+    pub omlog: crate::omlog::OmlogSettings,
     // Before radio profiles there was a single radio: read only, to migrate.
     #[serde(skip_serializing)]
     input: String,

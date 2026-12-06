@@ -1,0 +1,12 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "openft (dev)",
+      "type": "node-terminal",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/app/src-tauri",
+      "command": "mise exec -- ../ui/node_modules/.bin/tauri dev"
+    }
+  ]
+}

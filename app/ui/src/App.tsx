@@ -9,7 +9,7 @@ import { LogView } from "./LogView";
 import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
-import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText } from "./Settings";
+import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText, omlogText, NO_OMLOG } from "./Settings";
 import { HzField, OutputDrawer, TxBar } from "./Tx";
 import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
@@ -170,6 +170,7 @@ export function App() {
       api.onClock(setClock),
       api.onShare((r) => shareRef.current(r)),
       api.onPsk(setPsk),
+      api.onOmlog(setOmlog),
       api.onRig(setRadio),
       api.onTx((e) => {
         if (e.kind === "onAir") {
@@ -207,6 +208,8 @@ export function App() {
 
   const myCall = settings?.callsign ?? "";
   const [psk, setPsk] = useState<api.PskStatus | null>(null);
+  const [omlog, setOmlog] = useState<api.OmlogStatus | null>(null);
+  const om = settings?.omlog?.enabled ? omlogText(omlog, settings.omlog ?? NO_OMLOG) : null;
   const pskOn = !!settings && settings.psk?.enabled !== false && !!myCall && settings.grid.trim().length >= 4;
   // how each heard station relates to the log (the stripe beside it)
   const logIndex = useMemo(() => (contacts ? indexLog(contacts) : null), [contacts]);
@@ -397,13 +400,14 @@ export function App() {
             <Dot state={lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok"} text={audioText} />
             {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
             {pskOn && <Dot state={psk ? "ok" : "wait"} text={pskText(psk, settings!)} />}
+            {om && <Dot state={om.state} text={om.text} />}
           </div>
         } />
 
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
       {settings && (editing || firstRun) && (
-        <SettingsScreen psk={psk} initial={settings} prefs={prefs} tab={editing ?? "station"} firstRun={firstRun}
+        <SettingsScreen psk={psk} omlog={omlog} initial={settings} prefs={prefs} tab={editing ?? "station"} firstRun={firstRun}
           onCancel={() => {
             setEditing(null);
             // "Test" may have connected another radio: go back to the one in use

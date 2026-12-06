@@ -47,9 +47,23 @@ export function pskText(psk: api.PskStatus | null, s: Pick<api.Settings, "callsi
   return t("set.psk.sent", { n: psk.sent, min: Math.max(0, Math.round((Date.now() - psk.lastMs) / 60000)) });
 }
 
+export const NO_OMLOG: api.OmlogSettings = { enabled: false, url: "", key: "" };
+
+/** The om-logger line, and how its light shows. */
+export function omlogText(st: api.OmlogStatus | null, cfg: api.OmlogSettings): { text: string; state: "ok" | "wait" | "warn" | "bad" } {
+  if (!cfg.url.trim() || !cfg.key.trim()) return { text: t("set.om.need"), state: "warn" };
+  if (st?.problem === "keyRefused" || st?.problem === "badAddress") return { text: t(`set.om.${st.problem}`), state: "bad" };
+  if (st?.problem) return { text: t(`set.om.${st.problem}`, { detail: st.detail }), state: "warn" };
+  if (!st?.online) return { text: t("set.om.connecting"), state: "wait" };
+  const text = t("set.om.online", { n: st.sent }) + (st.pending ? " " + t("set.om.pending", { n: st.pending }) : "");
+  return { text, state: "ok" };
+}
+
 interface Props {
   /** Last PSK Reporter send, if any. */
   psk: api.PskStatus | null;
+  /** om-logger's link, as last heard. */
+  omlog: api.OmlogStatus | null;
   initial: api.Settings;
   prefs: Prefs;
   tab: Tab;
@@ -59,9 +73,18 @@ interface Props {
   onCancel: () => void;
 }
 
-export function SettingsScreen({ psk, initial, prefs: initialPrefs, tab: startTab, firstRun, onSave, onCancel }: Props) {
+export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: startTab, firstRun, onSave, onCancel }: Props) {
   const [s, setS] = useState<api.Settings>(() =>
     initial.radios.length ? initial : { ...initial, radios: [{ id: "1", name: "", input: "", output: "", rig: NO_RIG }], active: "1", share: initial.share ?? { targets: [], acceptReplies: false }, psk: initial.psk ?? { enabled: true } });
+  const om = s.omlog ?? NO_OMLOG;
+  const [ingestion, setIngestion] = useState<api.IngestionFound | null>(null);
+  const takeIngestion = (f: api.IngestionFound) => setS({
+    ...s,
+    callsign: s.callsign.trim() || f.callsign,
+    grid: s.grid.trim() || f.grid,
+    omlog: { enabled: true, url: f.url, key: f.key },
+  });
+  const setOm = (patch: Partial<api.OmlogSettings>) => setS({ ...s, omlog: { ...om, ...patch } });
   const [prefs, setPrefs] = useState(initialPrefs);
   const [tab, setTab] = useState<Tab>(startTab);
   const [editing, setEditing] = useState(s.active || s.radios[0]?.id);
@@ -75,6 +98,7 @@ export function SettingsScreen({ psk, initial, prefs: initialPrefs, tab: startTa
   useEffect(() => {
     api.listInputs().then(setInputs).catch((e) => setError(humanError(e)));
     api.listOutputs().then(setOutputs).catch((e) => setError(humanError(e)));
+    api.findOmIngestion().then(setIngestion).catch(() => {});
     api.findWsjtx().then((w) => setWsjtx(w && (w.callsign || w.rigModel) ? w : null)).catch(() => {});
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && onCancel();
     window.addEventListener("keydown", esc);
@@ -239,6 +263,33 @@ export function SettingsScreen({ psk, initial, prefs: initialPrefs, tab: startTa
                 <label className="check"><input type="checkbox" checked={s.psk.enabled} onChange={(e) => setS({ ...s, psk: { enabled: e.target.checked } })} /> {t("set.psk.on")}</label>
                 <small>{t("set.psk.hint")}</small>
                 {s.psk.enabled && <small className="psk-state">{pskText(psk, s)}</small>}
+              </div>
+              <div className="psk-box om-box">
+                <h3>om-logger</h3>
+                {ingestion && (om.url !== ingestion.url || om.key !== ingestion.key) && (
+                  <div className="wsjtx-offer">
+                    <div>
+                      <b>{t("set.om.found")}</b>
+                      <small className="mono">{ingestion.url}</small>
+                    </div>
+                    <div className="acts">
+                      <button type="button" className="btn go" onClick={() => takeIngestion(ingestion)}>{t("set.om.use")}</button>
+                    </div>
+                  </div>
+                )}
+                <label className="check"><input type="checkbox" checked={om.enabled} onChange={(e) => setOm({ enabled: e.target.checked })} /> {t("set.om.on")}</label>
+                {om.enabled && <>
+                  <label className="field">{t("set.om.url")}
+                    <input className="mono" value={om.url} placeholder="https://…/api" spellCheck={false} onChange={(e) => setOm({ url: e.target.value.trim() })} />
+                  </label>
+                  <label className="field">{t("set.om.key")}
+                    <input className="mono" type="password" autoComplete="off" value={om.key} placeholder="omlog_…" onChange={(e) => setOm({ key: e.target.value.trim() })} />
+                  </label>
+                  <small>{t("set.om.hint")}</small>
+                  {om.enabled === initial.omlog?.enabled && om.url === initial.omlog?.url && om.key === initial.omlog?.key
+                    ? <small className="psk-state">{omlogText(omlog, om).text}</small>
+                    : <small className="psk-state">{t("set.om.saveFirst")}</small>}
+                </>}
               </div>
             </section>
           )}
