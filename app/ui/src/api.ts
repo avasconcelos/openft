@@ -12,7 +12,10 @@ export interface Settings {
   share: ShareSettings;
   /** Reporting heard stations to PSK Reporter. */
   psk: { enabled: boolean };
+  /** Sending contacts and decodes to om-logger. */
+  omlog: OmlogSettings;
 }
+export interface OmlogSettings { enabled: boolean; url: string; key: string }
 /** A program that gets openft's decodes, status and logged contacts. */
 export interface Target {
   id: string;
@@ -38,6 +41,12 @@ export const shareStatus = (status: ShareStatus) => invoke<void>("share_status",
 /** Spots sent to PSK Reporter since openft started, and when the last ones went. */
 export interface PskStatus { sent: number; lastMs: number }
 export const onPsk = (f: (s: PskStatus) => void) => listen<PskStatus>("psk", (e) => f(e.payload));
+/** om-logger: whether the live link is up, contacts sent and waiting, and what went wrong. */
+export interface OmlogStatus {
+  online: boolean; sent: number; pending: number;
+  problem: "keyRefused" | "badAddress" | "offline" | "server" | "rejected" | null; detail: string;
+}
+export const onOmlog = (f: (s: OmlogStatus) => void) => listen<OmlogStatus>("omlog", (e) => f(e.payload));
 export const onShare = (f: (r: ShareRequest) => void) => listen<ShareRequest>("share", (e) => f(e.payload));
 /** One radio: how openft hears it, feeds it and controls it. */
 export interface Radio {
@@ -76,6 +85,9 @@ export type RxEvent =
   | { kind: "audio"; lost: string | null };
 
 /** WSJT-X's settings and log on this computer, or null. */
+/** om-ingestion's settings on this computer. */
+export interface IngestionFound { url: string; key: string; callsign: string; grid: string }
+export const findOmIngestion = () => invoke<IngestionFound | null>("find_om_ingestion");
 export const findWsjtx = () => invoke<import("./wsjtx").WsjtxFound | null>("find_wsjtx");
 export const listInputs = () => invoke<Input[]>("list_inputs");
 export const getSettings = () => invoke<Settings>("get_settings");

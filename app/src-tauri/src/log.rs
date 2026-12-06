@@ -80,7 +80,7 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 }
 
 /// ("YYYYMMDD", "HHMMSS") in UTC.
-fn date_time(ms: i64) -> (String, String) {
+pub(crate) fn date_time(ms: i64) -> (String, String) {
     let s = ms.div_euclid(1000);
     let (y, m, d) = civil(s.div_euclid(86_400));
     let t = s.rem_euclid(86_400);

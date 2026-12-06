@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod log;
+mod omlog;
 mod psk;
 mod rig;
 mod session;
@@ -41,11 +42,15 @@ struct AppState {
     /// Other programs (WSJT-X protocol); set up when the app starts.
     share: Mutex<Option<Arc<share::Share>>>,
     psk: Mutex<Option<Arc<psk::Psk>>>,
+    omlog: Mutex<Option<Arc<omlog::Omlog>>>,
 }
 
 impl AppState {
     fn psk(&self) -> Option<Arc<psk::Psk>> {
         self.psk.lock().ok()?.clone()
+    }
+    fn omlog(&self) -> Option<Arc<omlog::Omlog>> {
+        self.omlog.lock().ok()?.clone()
     }
     fn share(&self) -> Option<Arc<share::Share>> {
         self.share.lock().ok()?.clone()
@@ -202,6 +207,9 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
     if let Some(p) = state.psk() {
         p.configure(&settings.psk, &settings.callsign, &settings.grid);
     }
+    if let Some(o) = state.omlog() {
+        o.configure(&settings.omlog, &settings.callsign, &settings.grid);
+    }
     Ok(())
 }
 
@@ -228,6 +236,9 @@ struct StatusIn {
 fn share_status(state: State<AppState>, status: StatusIn) {
     if let Some(p) = state.psk() {
         p.set_dial(status.dial_hz);
+    }
+    if let (Some(o), true) = (state.omlog(), status.transmitting) {
+        o.transmitting(&status.tx_message, &status.mode, status.dial_hz, &status.dx_grid);
     }
     if let Some(s) = state.share() {
         let tr_period_s = if status.mode == "FT4" { 7 } else { 15 };
@@ -265,6 +276,12 @@ struct ModelOut {
 }
 
 /// Radio models Hamlib knows.
+/// om-ingestion's settings on this computer, to take over from it.
+#[tauri::command]
+async fn find_om_ingestion(app: AppHandle) -> Option<omlog::IngestionFound> {
+    omlog::find_ingestion(&app.path().home_dir().ok()?)
+}
+
 /// WSJT-X's settings and log on this computer, to take over from it.
 #[tauri::command]
 async fn find_wsjtx(app: AppHandle) -> Option<wsjtx_import::Found> {
@@ -367,6 +384,9 @@ fn log_contact(
     if let Some(s) = state.share() {
         tell_logged(&s, &contact);
     }
+    if let Some(o) = state.omlog() {
+        o.contact(&contact);
+    }
     Ok(contact)
 }
 
@@ -467,6 +487,7 @@ fn start_listening(
     let app2 = app.clone();
     let shared = state.share();
     let psk = state.psk();
+    let omlog = state.omlog();
     let thread = std::thread::spawn(move || {
         let emit = Arc::new(move |e: session::Event| {
             if let (
@@ -486,6 +507,15 @@ fn start_listening(
             ) = (&psk, &e)
             {
                 p.add(*start_ms, decodes, mode);
+            }
+            if let (
+                Some(o),
+                session::Event::Slot {
+                    start_ms, decodes, ..
+                },
+            ) = (&omlog, &e)
+            {
+                o.decodes(*start_ms, decodes);
             }
             let _ = app2.emit("rx", e);
         });
@@ -527,6 +557,17 @@ fn main() {
                 }
                 *app.state::<AppState>().psk.lock().unwrap() = Some(Arc::new(p));
             }
+            if let Ok(dir) = app.path().app_data_dir() {
+                let handle = app.handle().clone();
+                let o = omlog::Omlog::start(dir.join("omlog-pending.json"), move |st| {
+                    let _ = handle.emit("omlog", st);
+                });
+                if let Ok(path) = settings_path(app.handle()) {
+                    let cfg = settings::load(&path);
+                    o.configure(&cfg.omlog, &cfg.callsign, &cfg.grid);
+                }
+                *app.state::<AppState>().omlog.lock().unwrap() = Some(Arc::new(o));
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -546,6 +587,7 @@ fn main() {
             export_log,
             change_log,
             find_wsjtx,
+            find_om_ingestion,
             import_log,
             export_contacts,
             clear_log,
