@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { t } from "./i18n";
 
 /** A menu entry: [text, action, checked?], or "-" for a separator. */
 export type Item = [string, () => void, boolean?] | "-";
@@ -27,11 +28,11 @@ export function Menu({ label, items, align = "right", className = "ghost", title
   const hasChecks = items.some((it) => it !== "-" && it[2] !== undefined);
   return (
     <div className={`menu ${align}`} ref={box} onKeyDown={move}>
-      <button className={className} aria-haspopup="menu" aria-expanded={open} title={title} onClick={() => setOpen(!open)}>{label}</button>
+      <button type="button" className={className} aria-haspopup="menu" aria-expanded={open} title={title} onClick={() => setOpen(!open)}>{label}</button>
       {open && (
         <div role="menu">
           {items.map((it, i) => it === "-" ? <hr key={i} /> : (
-            <button key={it[0]} role={hasChecks && it[2] !== undefined ? "menuitemradio" : "menuitem"} aria-checked={it[2]} onClick={() => { setOpen(false); it[1](); }}>
+            <button type="button" key={i} role={hasChecks && it[2] !== undefined ? "menuitemradio" : "menuitem"} aria-checked={it[2]} onClick={() => { setOpen(false); it[1](); }}>
               {hasChecks && <span className="check" aria-hidden>{it[2] ? "✓" : ""}</span>}{it[0]}
             </button>
           ))}
@@ -41,12 +42,85 @@ export function Menu({ label, items, align = "right", className = "ghost", title
   );
 }
 
-/** A themed drop-down choice (native select popups ignore the theme). */
-export function Select({ value, options, onChange, label }: { value: string; options: [value: string, text: string][]; onChange: (v: string) => void; label: string }) {
-  const current = options.find(([v]) => v === value)?.[1] ?? value;
+/** A choice, or a heading that groups the choices after it. */
+export type Opt = [value: string, text: string] | { group: string };
+
+/** Choices whose text has `q`, with the headings of their groups. */
+export function filterOpts(options: Opt[], q: string): Opt[] {
+  const needle = q.trim().toLocaleLowerCase();
+  if (!needle) return options;
+  const out: Opt[] = [];
+  let heading: { group: string } | null = null;
+  let groupHit = false;
+  for (const o of options) {
+    if (!Array.isArray(o)) {
+      heading = o;
+      groupHit = o.group.toLocaleLowerCase().includes(needle);
+      continue;
+    }
+    if (groupHit || o[1].toLocaleLowerCase().includes(needle)) {
+      if (heading) { out.push(heading); heading = null; }
+      out.push(o);
+    }
+  }
+  return out;
+}
+
+/**
+ * The drop-down choice used everywhere, styled with the theme (native select
+ * popups ignore it). `search` adds a filter box for long lists; `wide` fills
+ * the width of a form.
+ */
+export function Select({ value, options, onChange, label, search = false, wide = false, placeholder }: {
+  value: string; options: Opt[]; onChange: (v: string) => void; label: string; search?: boolean; wide?: boolean; placeholder?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  const shown = useMemo(() => filterOpts(options, q), [options, q]);
+  const current = options.find((o): o is [string, string] => Array.isArray(o) && o[0] === value)?.[1] ?? (value || placeholder || "");
+  const close = () => { setOpen(false); setQ(""); };
+  const pick = (v: string) => { close(); onChange(v); box.current?.querySelector<HTMLButtonElement>(".pick")?.focus(); };
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && close();
+    window.addEventListener("mousedown", away);
+    const checked = box.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
+    checked?.scrollIntoView({ block: "center" });
+    (search ? box.current?.querySelector<HTMLInputElement>("input.find") : checked ?? box.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"]'))?.focus();
+    return () => window.removeEventListener("mousedown", away);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (e.key === "Enter" && (e.target as HTMLElement).classList.contains("find")) {
+      e.preventDefault();
+      const first = shown.find((o): o is [string, string] => Array.isArray(o));
+      if (first) pick(first[0]);
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    if (!open) return setOpen(true);
+    const list = [...(box.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])];
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    list[i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length]?.focus();
+  };
   return (
-    <Menu align="left" className="pick select" title={label}
-      label={<><span className="cur">{current}</span><span className="chev" aria-hidden>▾</span></>}
-      items={options.map(([v, text]): Item => [text, () => onChange(v), v === value])} />
+    <div className={`menu left${wide ? " wide" : ""}`} ref={box} onKeyDown={keys}>
+      <button type="button" className="pick select" aria-haspopup="menu" aria-expanded={open} aria-label={`${label}: ${current}`} title={label} onClick={() => (open ? close() : setOpen(true))}>
+        <span className="cur">{current}</span><span className="chev" aria-hidden>▾</span>
+      </button>
+      {open && (
+        <div role="menu" aria-label={label}>
+          {search && <input className="find" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("sel.find")} aria-label={t("sel.find")} />}
+          {shown.map((o, i) => Array.isArray(o) ? (
+            <button type="button" key={i} role="menuitemradio" aria-checked={o[0] === value} onClick={() => pick(o[0])}>
+              <span className="check" aria-hidden>{o[0] === value ? "✓" : ""}</span>{o[1]}
+            </button>
+          ) : <div key={i} className="group" role="presentation">{o.group}</div>)}
+          {shown.length === 0 && <div className="none">{t("sel.none")}</div>}
+        </div>
+      )}
+    </div>
   );
 }

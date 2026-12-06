@@ -129,6 +129,7 @@ mod tests {
                     model: 3088,
                     port: "/dev/serial/by-id/usb-FTDI".into(),
                     baud: 19200,
+                    ptt: crate::rig::Ptt::Cat,
                 },
             }],
             active: "a".into(),
