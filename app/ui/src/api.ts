@@ -90,7 +90,22 @@ export const getLog = () => invoke<Contact[]>("get_log");
 export const exportLog = (path: string) => invoke<number>("export_log", { path });
 /** Replaces the whole log (after an edit or delete); resolves to it as saved. */
 export const saveLog = (contacts: Contact[]) => invoke<Contact[]>("save_log", { contacts });
-export const importLog = (path: string) => invoke<{ added: number; skipped: number }>("import_log", { path });
+export interface ImportReport {
+  /** Contacts added to the log. */
+  added: Contact[];
+  /** Already in the log. */
+  duplicates: number;
+  /** Repeats of an earlier record in the same file. */
+  repeated: number;
+  /** Records skipped: no callsign / no valid date. */
+  noCall: number;
+  noDate: number;
+}
+export const importLog = (path: string) => invoke<ImportReport>("import_log", { path });
+/** Writes the given contacts (filtered or selected) as ADIF at `path`; resolves to their number. */
+/** Empties the log after copying it to a dated file; resolves to that file (null if there was no log). */
+export const clearLog = () => invoke<string | null>("clear_log");
+export const exportContacts = (path: string, contacts: Contact[]) => invoke<number>("export_contacts", { path, contacts });
 
 export type RigEvent =
   | { kind: "state"; freqHz: number; mode: string }
