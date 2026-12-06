@@ -2,8 +2,9 @@ use std::fmt;
 use std::str::FromStr;
 
 /// Digital mode handled by openft.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Mode {
+    #[default]
     Ft8,
     Ft4,
 }
