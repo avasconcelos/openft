@@ -15,6 +15,7 @@ openft-audio = { path = "crates/openft-audio" }
 openft-clock = { path = "crates/openft-clock" }
 openft-rig = { path = "crates/openft-rig" }
 openft-wsjtx = { path = "crates/openft-wsjtx" }
+openft-pskreporter = { path = "crates/openft-pskreporter" }
 ctrlc = "3"
 tauri = "2"
 tauri-build = "2"
