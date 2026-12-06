@@ -153,7 +153,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
     onDone(radio);
   };
   const copyReport = async () => {
-    const summary = `assistant: ${JSON.stringify(radioFrom(d, ""))}`;
+    const summary = `assistant at ${step}: ${JSON.stringify(radioFrom(d, ""))}`;
     try {
       const [text, path] = await api.diagnostics(summary);
       if (await copyText(text)) setReport(t("wz.copied"));
@@ -294,22 +294,21 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
               <li className={d.output ? "ok" : "warn"}>{d.output ? "✔" : "!"} {t(d.output ? "wz.done.out" : "wz.done.noOut")}</li>
               {passed && <li className="ok">✔ {t("wz.done.tx")}</li>}
             </ul>
-            <div className="acts">
-              <button type="button" className="btn plain" onClick={copyReport}>{t("wz.report")}</button>
-              {report && <small>{report}</small>}
-            </div>
-            {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
           </section>
         )}
 
         <footer>
           <button type="button" className="btn plain link" onClick={onManual}>{t("wz.manual")}</button>
+          {/* in every step: when something gets stuck, the report can still go to whoever helps */}
+          <button type="button" className="btn plain link" onClick={copyReport}>{t("wz.report")}</button>
+          {report && <small className="muted">{report}</small>}
           <span />
           {at > 0 && <button type="button" className="btn plain" onClick={() => go(-1)}>{t("wz.back")}</button>}
           {step === "done"
             ? <button type="button" className="btn go" onClick={finish} disabled={!d.name.trim()}>{t("wz.finish")}</button>
             : <button type="button" className="btn go" onClick={() => go(1)} disabled={!canGo}>{t("wz.next")}</button>}
         </footer>
+        {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
       </div>
     </div>
   );

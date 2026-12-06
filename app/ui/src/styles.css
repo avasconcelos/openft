@@ -578,3 +578,8 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 /* the modal lives inside Settings: its sections are not the form's narrow ones */
 .settings .wizard section { max-width:none; }
 .wizard section { scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+.wizard .txlevel { display:grid; grid-template-columns:auto 1fr 48px; align-items:center; gap:12px; }
+.wizard .txlevel input { accent-color:var(--accent); width:100%; }
+.wizard .txlevel b { text-align:right; font-variant-numeric:tabular-nums; }
+.wizard .txlevel p { grid-column:1 / -1; color:var(--me); }
+.wizard .txlevel.bad b, .wizard .txlevel.bad label { color:var(--me); }

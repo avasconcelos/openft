@@ -82,6 +82,12 @@ export function App() {
   const [txError, setTxError] = useState<string | null>(null);
   const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
   const [power, setPower] = useState(() => Number(stored("power", "100")));
+  // the assistant's TX test can change the level too
+  useEffect(() => {
+    const on = (e: Event) => setPower((e as CustomEvent<number>).detail);
+    window.addEventListener("openft-power", on);
+    return () => window.removeEventListener("openft-power", on);
+  }, []);
   // "Your frequency" shows only what came after its last Clear
   const [mineSince, setMineSince] = useState(0);
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
