@@ -53,17 +53,25 @@ pub fn is_virtual(name: &str) -> bool {
 
 /// The audio host to use: PulseAudio (also served by PipeWire) when running,
 /// otherwise the platform default (ALSA, WASAPI, CoreAudio).
-pub(crate) fn host() -> cpal::Host {
-    #[cfg(target_os = "linux")]
-    if let Some(id) = cpal::available_hosts()
-        .into_iter()
-        .find(|h| h.name().eq_ignore_ascii_case("pulseaudio"))
-    {
-        if let Ok(host) = cpal::host_from_id(id) {
-            return host;
+///
+/// Made once and shared: each PulseAudio host opens its own connection to the
+/// sound server and never closes it, so making one per call ran the server out
+/// of connections ("too many client application connections") and the lists
+/// fell back to raw ALSA cards.
+pub(crate) fn host() -> &'static cpal::Host {
+    static HOST: std::sync::OnceLock<cpal::Host> = std::sync::OnceLock::new();
+    HOST.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        if let Some(id) = cpal::available_hosts()
+            .into_iter()
+            .find(|h| h.name().eq_ignore_ascii_case("pulseaudio"))
+        {
+            if let Ok(host) = cpal::host_from_id(id) {
+                return host;
+            }
         }
-    }
-    cpal::default_host()
+        cpal::default_host()
+    })
 }
 
 fn all_devices(output: bool) -> Result<Vec<cpal::Device>, AudioError> {
