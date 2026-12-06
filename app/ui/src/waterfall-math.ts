@@ -3,8 +3,77 @@ import type { Key } from "./i18n";
 export const F0 = 200;
 export const F1 = 3000;
 
-export const xOf = (freq: number, width: number) => ((freq - F0) / (F1 - F0)) * width;
-export const freqAt = (x: number, width: number) => F0 + (x / width) * (F1 - F0);
+/** A frequency span, Hz: what the waterfall shows from left to right. */
+export type Span = [f0: number, f1: number];
+/** Spans offered as zoom, widest first. */
+export const SPANS: Span[] = [[F0, F1], [500, 2500], [1000, 2000]];
+
+export const xOf = (freq: number, width: number, [f0, f1]: Span = [F0, F1]) => ((freq - f0) / (f1 - f0)) * width;
+export const freqAt = (x: number, width: number, [f0, f1]: Span = [F0, F1]) => f0 + (x / width) * (f1 - f0);
+
+/**
+ * One value per pixel from a spectrum line (`bins` every `binHz` from 0 Hz):
+ * blended between neighbouring bins so nothing looks blocky, or the strongest
+ * bin when a pixel covers several, so narrow signals never vanish.
+ */
+export function resample(bins: ArrayLike<number>, binHz: number, width: number, [f0, f1]: Span): Float32Array {
+  const out = new Float32Array(width);
+  const hzPerPx = width > 1 ? (f1 - f0) / (width - 1) : f1 - f0;
+  const last = bins.length - 1;
+  for (let x = 0; x < width; x++) {
+    const f = f0 + x * hzPerPx;
+    if (hzPerPx > binHz) {
+      const a = Math.max(0, Math.ceil((f - hzPerPx / 2) / binHz));
+      const b = Math.min(last, Math.floor((f + hzPerPx / 2) / binHz));
+      let m = -Infinity;
+      for (let i = a; i <= b; i++) m = Math.max(m, bins[i]);
+      out[x] = m === -Infinity ? bins[Math.min(last, Math.round(f / binHz))] : m;
+    } else {
+      const pos = Math.min(last, Math.max(0, f / binHz));
+      const i = Math.min(last - 1, Math.floor(pos));
+      const t = pos - i;
+      out[x] = bins[i] * (1 - t) + bins[i + 1] * t;
+    }
+  }
+  return out;
+}
+
+/** Each value moves `keep`-weighted toward the new line: steadier noise, signals still show at once. */
+export function smooth(prev: Float32Array | null, next: Float32Array, keep: number): Float32Array {
+  if (!prev || prev.length !== next.length) return next;
+  const out = new Float32Array(next.length);
+  for (let i = 0; i < next.length; i++) out[i] = prev[i] * keep + next[i] * (1 - keep);
+  return out;
+}
+
+/** Where the noise floor sits on the palette: a calm mid colour, as in WSJT-X, not black. */
+const FLOOR_AT = 0.18;
+/** dB below the floor that fade to the darkest colour. */
+const BELOW_DB = 8;
+
+/**
+ * Colour index (0–255) of `v` dB. The floor sits at FLOOR_AT; `rangeDb` above it
+ * reaches the top (contrast); `offsetDb` lifts everything (brightness).
+ */
+export function level(v: number, floor: number, rangeDb: number, offsetDb: number): number {
+  const d = v - floor + offsetDb;
+  const t = d >= 0 ? FLOOR_AT + (d / rangeDb) * (1 - FLOOR_AT) : FLOOR_AT * (1 + d / BELOW_DB);
+  return Math.round(Math.pow(Math.max(0, Math.min(1, t)), 0.85) * 255);
+}
+
+/** A light 1-2-1 blur across frequency: single-bin noise softens, signals (≈50 Hz wide) keep their height. */
+export function blur(v: ArrayLike<number>): Float32Array {
+  const n = v.length;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = (v[Math.max(0, i - 1)] + 2 * v[i] + v[Math.min(n - 1, i + 1)]) / 4;
+  return out;
+}
+
+/** The middle value: the noise floor of a line. */
+export function median(v: ArrayLike<number>): number {
+  const s = Array.from(v).sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)] ?? 0;
+}
 
 type Rgb = [number, number, number];
 const rgb = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
