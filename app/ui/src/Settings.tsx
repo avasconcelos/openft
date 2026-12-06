@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as api from "./api";
 import { LANGS, t, type Key, type Lang } from "./i18n";
 import type { CqPolicy } from "./qso";
+import { Select } from "./Menu";
 import { NO_RIG, RigFields } from "./Rig";
 import { PALETTES } from "./waterfall-math";
 
@@ -129,19 +130,14 @@ export function SettingsScreen({ initial, prefs: initialPrefs, tab: startTab, fi
                 <button type="button" className="add" onClick={() => add()}>+ {t("set.radio.add")}</button>
               </div>
               <label>{t("set.radio.name")}<input value={radio.name} onChange={(e) => setRadio({ name: e.target.value })} placeholder={t("set.radio.namePh")} /></label>
-              <label>{t("set.radio.rx")}
-                <select value={radio.input} onChange={(e) => setRadio({ input: e.target.value })} required>
-                  {inputs === null && <option>{t("set.radio.searching")}</option>}
-                  {inputs?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </select>
-              </label>
-              <label>{t("set.radio.tx")}
-                <select value={radio.output} onChange={(e) => setRadio({ output: e.target.value })}>
-                  {outputs === null && <option>{t("set.radio.searching")}</option>}
-                  <option value="">{t("set.radio.noTx")}</option>
-                  {outputs?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </select>
-              </label>
+              <div className="field">{t("set.radio.rx")}
+                <Select wide label={t("set.radio.rx")} value={radio.input} onChange={(input) => setRadio({ input })}
+                  placeholder={inputs === null ? t("set.radio.searching") : ""} options={(inputs ?? []).map((d) => [d.id, d.name])} />
+              </div>
+              <div className="field">{t("set.radio.tx")}
+                <Select wide label={t("set.radio.tx")} value={radio.output} onChange={(output) => setRadio({ output })}
+                  options={[["", outputs === null ? t("set.radio.searching") : t("set.radio.noTx")], ...(outputs ?? []).map((d): [string, string] => [d.id, d.name])]} />
+              </div>
               <RigFields value={radio.rig} onChange={(rig) => setRadio({ rig })} />
               <div className="row-acts">
                 <button type="button" className="btn plain" onClick={() => add(radio)}>{t("set.radio.duplicate")}</button>
@@ -153,34 +149,27 @@ export function SettingsScreen({ initial, prefs: initialPrefs, tab: startTab, fi
             <section>
               <label className="check"><input type="checkbox" checked={prefs.wait73} onChange={(e) => setPrefs({ ...prefs, wait73: e.target.checked })} /> {t("set.wait73")}</label>
               <small>{t("set.wait73Hint")}</small>
-              <label>{t("set.policy")}
-                <select value={prefs.policy} onChange={(e) => setPrefs({ ...prefs, policy: e.target.value as CqPolicy })}>
-                  <option value="strongest">{t("set.policy.strongest")}</option>
-                  <option value="farthest">{t("set.policy.farthest")}</option>
-                  <option value="manual">{t("set.policy.manual")}</option>
-                </select>
-              </label>
+              <div className="field">{t("set.policy")}
+                <Select wide label={t("set.policy")} value={prefs.policy} onChange={(v) => setPrefs({ ...prefs, policy: v as CqPolicy })}
+                  options={[["strongest", t("set.policy.strongest")], ["farthest", t("set.policy.farthest")], ["manual", t("set.policy.manual")]]} />
+              </div>
               <label className="check"><input type="checkbox" checked={prefs.holdTx} onChange={(e) => setPrefs({ ...prefs, holdTx: e.target.checked })} /> {t("set.hold")}</label>
               <small>{t("set.holdHint")}</small>
             </section>
           )}
           {tab === "look" && (
             <section>
-              <label>{t("set.lang")}
-                <select value={prefs.lang} onChange={(e) => setPrefs({ ...prefs, lang: e.target.value as Lang })}>
-                  {(Object.keys(LANGS) as Lang[]).map((l) => <option key={l} value={l}>{LANGS[l]["lang.name"]}</option>)}
-                </select>
-              </label>
-              <label>{t("set.theme")}
-                <select value={prefs.theme} onChange={(e) => setPrefs({ ...prefs, theme: e.target.value })}>
-                  {THEMES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-                </select>
-              </label>
-              <label>{t("set.colors")}
-                <select value={prefs.colors} onChange={(e) => setPrefs({ ...prefs, colors: e.target.value })}>
-                  {PALETTES.map((p) => <option key={p.id} value={p.id}>{t(p.name)}</option>)}
-                </select>
-              </label>
+              <div className="field">{t("set.lang")}
+                <Select wide label={t("set.lang")} value={prefs.lang} onChange={(v) => setPrefs({ ...prefs, lang: v as Lang })}
+                  options={(Object.keys(LANGS) as Lang[]).map((l) => [l, LANGS[l]["lang.name"]])} />
+              </div>
+              <div className="field">{t("set.theme")}
+                <Select wide label={t("set.theme")} value={prefs.theme} onChange={(theme) => setPrefs({ ...prefs, theme })} options={THEMES} />
+              </div>
+              <div className="field">{t("set.colors")}
+                <Select wide label={t("set.colors")} value={prefs.colors} onChange={(colors) => setPrefs({ ...prefs, colors })}
+                  options={PALETTES.map((p) => [p.id, t(p.name)])} />
+              </div>
               <div className="field">{t("set.mode")}
                 <div className="seg" role="group" aria-label={t("set.mode")}>
                   <button type="button" aria-pressed={!prefs.advanced} onClick={() => setPrefs({ ...prefs, advanced: false })}>{t("set.simple")}</button>

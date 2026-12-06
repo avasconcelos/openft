@@ -308,7 +308,7 @@ function EditRow({ contact, onSave, onCancel }: { contact: api.Contact; onSave: 
   const [c, setC] = useState(contact);
   const [day, setDay] = useState(date(contact.startMs));
   const [hm, setHm] = useState(time(contact.startMs));
-  const set = (k: keyof api.Contact) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setC({ ...c, [k]: e.target.value });
+  const set = (k: keyof api.Contact) => (e: React.ChangeEvent<HTMLInputElement>) => setC({ ...c, [k]: e.target.value });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const start = Date.parse(`${day}T${hm}:00Z`);
@@ -323,7 +323,8 @@ function EditRow({ contact, onSave, onCancel }: { contact: api.Contact; onSave: 
       <td><input form={form} className="mono" value={c.call} onChange={set("call")} required autoFocus size={9} /></td>
       <td className="muted">{t("lv.byCall")}</td>
       <td><input form={form} className="mono" value={c.grid ?? ""} onChange={set("grid")} size={6} pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?" /></td>
-      <td><select form={form} value={c.band} onChange={set("band")}>{BANDS.map(([b]) => <option key={b}>{b}</option>)}{!BANDS.some(([b]) => b === c.band) && <option>{c.band}</option>}</select></td>
+      <td><Select label={t("lv.col.band")} value={c.band} onChange={(band) => setC({ ...c, band })}
+        options={[...BANDS.map(([b]): [string, string] => [b, b]), ...(BANDS.some(([b]) => b === c.band) ? [] : [[c.band, c.band] as [string, string]])]} /></td>
       <td><input form={form} className="mono" value={c.mode} onChange={set("mode")} size={4} required /></td>
       <td><input form={form} className="mono" value={c.rstSent} onChange={set("rstSent")} size={4} /></td>
       <td><input form={form} className="mono" value={c.rstRcvd} onChange={set("rstRcvd")} size={4} /></td>
