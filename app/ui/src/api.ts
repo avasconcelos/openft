@@ -10,6 +10,8 @@ export interface Settings {
   active: string;
   /** Other programs openft sends to (WSJT-X protocol). */
   share: ShareSettings;
+  /** Reporting heard stations to PSK Reporter. */
+  psk: { enabled: boolean };
 }
 /** A program that gets openft's decodes, status and logged contacts. */
 export interface Target {
@@ -33,6 +35,9 @@ export interface ShareStatus {
   rxHz: number; txHz: number; myCall: string; myGrid: string; txMessage: string; radio: string;
 }
 export const shareStatus = (status: ShareStatus) => invoke<void>("share_status", { status });
+/** Spots sent to PSK Reporter since openft started, and when the last ones went. */
+export interface PskStatus { sent: number; lastMs: number }
+export const onPsk = (f: (s: PskStatus) => void) => listen<PskStatus>("psk", (e) => f(e.payload));
 export const onShare = (f: (r: ShareRequest) => void) => listen<ShareRequest>("share", (e) => f(e.payload));
 /** One radio: how openft hears it, feeds it and controls it. */
 export interface Radio {

@@ -9,7 +9,7 @@ import { LogView } from "./LogView";
 import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
-import { radioName, SettingsScreen, usable, type Prefs, type Tab } from "./Settings";
+import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText } from "./Settings";
 import { HzField, OutputDrawer, TxBar } from "./Tx";
 import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
@@ -168,6 +168,7 @@ export function App() {
       }),
       api.onClock(setClock),
       api.onShare((r) => shareRef.current(r)),
+      api.onPsk(setPsk),
       api.onRig(setRadio),
       api.onTx((e) => {
         if (e.kind === "onAir") {
@@ -204,6 +205,8 @@ export function App() {
   }, []);
 
   const myCall = settings?.callsign ?? "";
+  const [psk, setPsk] = useState<api.PskStatus | null>(null);
+  const pskOn = !!settings && settings.psk?.enabled !== false && !!myCall && settings.grid.trim().length >= 4;
   // how each heard station relates to the log (the stripe beside it)
   const logIndex = useMemo(() => (contacts ? indexLog(contacts) : null), [contacts]);
   const workedOf = useCallback((r: Row): Worked | null => {
@@ -388,13 +391,14 @@ export function App() {
             <Dot state={!clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok"} text={clockText} />
             <Dot state={lost ? "bad" : level === null ? "wait" : "ok"} text={audioText} />
             {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
+            {pskOn && <Dot state={psk ? "ok" : "wait"} text={pskText(psk, settings!)} />}
           </div>
         } />
 
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
       {settings && (editing || firstRun) && (
-        <SettingsScreen initial={settings} prefs={prefs} tab={editing ?? "station"} firstRun={firstRun}
+        <SettingsScreen psk={psk} initial={settings} prefs={prefs} tab={editing ?? "station"} firstRun={firstRun}
           onCancel={() => {
             setEditing(null);
             // "Test" may have connected another radio: go back to the one in use
@@ -415,11 +419,11 @@ export function App() {
   );
 }
 
-/** A status light; its text shows on hover, and beside it when something is wrong. */
+/** A status light; its text (even an error) shows only on hover, so the bar stays clean. */
 function Dot({ state, text }: { state: "ok" | "wait" | "warn" | "bad"; text: string }) {
   return (
     <span className={`dot ${state}`} role="status" aria-label={text} tabIndex={0}>
-      <i />{state === "bad" || state === "warn" ? <span className="txt">{text}</span> : null}
+      <i />
       <span className="pop" aria-hidden>{text}</span>
     </span>
   );
