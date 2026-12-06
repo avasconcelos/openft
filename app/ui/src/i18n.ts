@@ -216,6 +216,10 @@ const pt = {
   "lv.rep.noDate": "{n} registros sem data válida ficaram de fora",
   "lv.rep.show": "Ver importados",
   "lv.rep.ok": "OK",
+  "lv.clearAll": "Apagar tudo",
+  "lv.clearAsk": "Apagar todos os {n} contatos do log?",
+  "lv.clearHint": "Antes de apagar, o openft guarda uma cópia do log com a data de hoje na pasta do app. Dá para importar ela de volta.",
+  "lv.cleared": "Log apagado. A cópia ficou em {file}.",
   "lv.rep.nothing": "Não achei contatos nesse arquivo. Ele é um ADIF (.adi)?",
 };
 
@@ -422,6 +426,10 @@ const en: Record<Key, string> = {
   "lv.rep.noDate": "{n} records without a valid date were left out",
   "lv.rep.show": "Show imported",
   "lv.rep.ok": "OK",
+  "lv.clearAll": "Delete all",
+  "lv.clearAsk": "Delete all {n} contacts in the log?",
+  "lv.clearHint": "Before deleting, openft keeps a copy of the log, named with today's date, in the app folder. You can import it back.",
+  "lv.cleared": "Log deleted. The copy is in {file}.",
   "lv.rep.nothing": "No contacts found in this file. Is it an ADIF (.adi) file?",
 };
 
@@ -626,6 +634,10 @@ const es: Record<Key, string> = {
   "lv.rep.noDate": "{n} registros sin fecha válida quedaron fuera",
   "lv.rep.show": "Ver importados",
   "lv.rep.ok": "OK",
+  "lv.clearAll": "Borrar todo",
+  "lv.clearAsk": "¿Borrar los {n} contactos del registro?",
+  "lv.clearHint": "Antes de borrar, openft guarda una copia del registro con la fecha de hoy en la carpeta de la aplicación. Se puede importar de nuevo.",
+  "lv.cleared": "Registro borrado. La copia quedó en {file}.",
   "lv.rep.nothing": "No se encontraron contactos en este archivo. ¿Es un ADIF (.adi)?",
 };
 
