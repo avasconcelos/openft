@@ -238,7 +238,12 @@ fn share_status(state: State<AppState>, status: StatusIn) {
         p.set_dial(status.dial_hz);
     }
     if let (Some(o), true) = (state.omlog(), status.transmitting) {
-        o.transmitting(&status.tx_message, &status.mode, status.dial_hz, &status.dx_grid);
+        o.transmitting(
+            &status.tx_message,
+            &status.mode,
+            status.dial_hz,
+            &status.dx_grid,
+        );
     }
     if let Some(s) = state.share() {
         let tr_period_s = if status.mode == "FT4" { 7 } else { 15 };

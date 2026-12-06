@@ -160,7 +160,14 @@ fn decode_json(start_ms: i64, d: &DecodeOut, my_grid: &str) -> Value {
 }
 
 /// What we are transmitting, shown as "TX" in om-logger's live view.
-fn tx_json(now_ms: i64, message: &str, dial_hz: u64, me: &str, my_grid: &str, dx_grid: &str) -> Value {
+fn tx_json(
+    now_ms: i64,
+    message: &str,
+    dial_hz: u64,
+    me: &str,
+    my_grid: &str,
+    dx_grid: &str,
+) -> Value {
     let (_, t) = date_time(now_ms);
     let mut p = json!({
         "time": t,
@@ -196,7 +203,12 @@ const INGESTION_SERVER: &str = "https://omlogger.qsl.br/api";
 /// Reads om-ingestion's config.json; only worth offering with a key in it.
 pub fn parse_ingestion(text: &str) -> Option<IngestionFound> {
     let v: Value = serde_json::from_str(text).ok()?;
-    let get = |k: &str| v.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let get = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+    };
     let key = get("apiKey");
     if key.is_empty() {
         return None;
@@ -208,8 +220,18 @@ pub fn parse_ingestion(text: &str) -> Option<IngestionFound> {
         u.strip_suffix("/ingestion/qso").unwrap_or(u).to_string()
     } else if !get("backendWsUrl").is_empty() {
         let ws = get("backendWsUrl");
-        let host = ws.split("://").nth(1).unwrap_or("").split('/').next().unwrap_or("");
-        let scheme = if ws.starts_with("wss") { "https" } else { "http" };
+        let host = ws
+            .split("://")
+            .nth(1)
+            .unwrap_or("")
+            .split('/')
+            .next()
+            .unwrap_or("");
+        let scheme = if ws.starts_with("wss") {
+            "https"
+        } else {
+            "http"
+        };
         format!("{scheme}://{host}")
     } else {
         INGESTION_SERVER.to_string()
@@ -333,11 +355,16 @@ impl Omlog {
         std::thread::spawn(move || send_contacts(&s));
         let s = shared.clone();
         std::thread::spawn(move || stream_decodes(&s, rx));
-        Omlog { shared, decodes: tx }
+        Omlog {
+            shared,
+            decodes: tx,
+        }
     }
 
     pub fn configure(&self, cfg: &OmlogSettings, callsign: &str, grid: &str) {
-        let Ok(mut g) = self.shared.state.lock() else { return };
+        let Ok(mut g) = self.shared.state.lock() else {
+            return;
+        };
         let on = cfg.enabled && !cfg.url.trim().is_empty() && !cfg.key.trim().is_empty();
         let (url, key) = (cfg.url.trim().to_string(), cfg.key.trim().to_string());
         let changed = on != g.on || url != g.url || key != g.key;
@@ -362,7 +389,9 @@ impl Omlog {
 
     /// Queues a logged contact; it stays queued (on disk) until om-logger takes it.
     pub fn contact(&self, c: &Contact) {
-        let Ok(mut g) = self.shared.state.lock() else { return };
+        let Ok(mut g) = self.shared.state.lock() else {
+            return;
+        };
         if !g.on {
             return;
         }
@@ -374,14 +403,20 @@ impl Omlog {
     }
 
     pub fn decodes(&self, start_ms: i64, decodes: &[DecodeOut]) {
-        let Ok(g) = self.shared.state.lock() else { return };
+        let Ok(g) = self.shared.state.lock() else {
+            return;
+        };
         if !g.on {
             return;
         }
         let (me, grid) = (g.my_call.clone(), g.my_grid.clone());
         drop(g);
         for d in decodes {
-            let dir = if to_me(&d.message, &me) { Dir::Tx } else { Dir::Rx };
+            let dir = if to_me(&d.message, &me) {
+                Dir::Tx
+            } else {
+                Dir::Rx
+            };
             let _ = self
                 .decodes
                 .try_send((dir, decode_json(start_ms, d, &grid).to_string()));
@@ -396,7 +431,9 @@ impl Omlog {
         }
         let now = now_ms();
         let slot = now / if mode == "FT4" { 7_500 } else { 15_000 };
-        let Ok(mut g) = self.shared.state.lock() else { return };
+        let Ok(mut g) = self.shared.state.lock() else {
+            return;
+        };
         if !g.on || (g.last_tx.0 == message && g.last_tx.1 == slot) {
             return;
         }
@@ -422,8 +459,15 @@ fn send_contacts(s: &Shared) {
     loop {
         let (url, key, first, generation) = {
             let Ok(g) = s.state.lock() else { return };
-            let Ok(g) = s.wake.wait_while(g, |g| !g.on || g.pending.is_empty()) else { return };
-            (g.url.clone(), g.key.clone(), g.pending[0].clone(), g.generation)
+            let Ok(g) = s.wake.wait_while(g, |g| !g.on || g.pending.is_empty()) else {
+                return;
+            };
+            (
+                g.url.clone(),
+                g.key.clone(),
+                g.pending[0].clone(),
+                g.generation,
+            )
         };
         let result = ureq::post(&qso_url(&url))
             .set("X-API-Key", &key)
@@ -431,9 +475,10 @@ fn send_contacts(s: &Shared) {
             .send_json(&first);
         let failed = match result {
             Ok(_) => None,
-            Err(ureq::Error::Status(code, r)) => {
-                Some((problem_of(code), format!("HTTP {code}: {}", r.into_string().unwrap_or_default())))
-            }
+            Err(ureq::Error::Status(code, r)) => Some((
+                problem_of(code),
+                format!("HTTP {code}: {}", r.into_string().unwrap_or_default()),
+            )),
             Err(e) => Some((Problem::Offline, e.to_string())),
         };
         let taken = matches!(failed, None | Some((Problem::Rejected, _)));
@@ -481,7 +526,8 @@ fn connect(url: &str, key: &str, dir: Dir) -> Result<Socket, (Problem, String)> 
         .map_err(|e| (Problem::BadAddress, e.to_string()))?;
     req.headers_mut().insert(
         "X-API-Key",
-        key.parse().map_err(|_| (Problem::KeyRefused, "invalid key".to_string()))?,
+        key.parse()
+            .map_err(|_| (Problem::KeyRefused, "invalid key".to_string()))?,
     );
     match tungstenite::connect(req) {
         Ok((ws, _)) => {
@@ -602,10 +648,22 @@ mod tests {
 
     #[test]
     fn addresses_follow_the_base_url() {
-        assert_eq!(qso_url("https://log.example.org/api/"), "https://log.example.org/api/ingestion/qso");
-        assert_eq!(ws_url("https://log.example.org/api", Dir::Rx), "wss://log.example.org/api/ingestion/rx");
-        assert_eq!(ws_url("http://localhost:8080", Dir::Tx), "ws://localhost:8080/ingestion/tx");
-        assert_eq!(ws_url(" log.example.org/api ", Dir::Tx), "wss://log.example.org/api/ingestion/tx");
+        assert_eq!(
+            qso_url("https://log.example.org/api/"),
+            "https://log.example.org/api/ingestion/qso"
+        );
+        assert_eq!(
+            ws_url("https://log.example.org/api", Dir::Rx),
+            "wss://log.example.org/api/ingestion/rx"
+        );
+        assert_eq!(
+            ws_url("http://localhost:8080", Dir::Tx),
+            "ws://localhost:8080/ingestion/tx"
+        );
+        assert_eq!(
+            ws_url(" log.example.org/api ", Dir::Tx),
+            "wss://log.example.org/api/ingestion/tx"
+        );
     }
 
     #[test]
@@ -663,7 +721,14 @@ mod tests {
 
     #[test]
     fn our_transmission_is_marked_as_ours() {
-        let p = &tx_json(1_700_000_015_000, "K1ABC PY4KS GH80", 14_074_000, "PY4KS", "GH80", "FN42")["payload"];
+        let p = &tx_json(
+            1_700_000_015_000,
+            "K1ABC PY4KS GH80",
+            14_074_000,
+            "PY4KS",
+            "GH80",
+            "FN42",
+        )["payload"];
         assert_eq!(p["isOwnTransmission"], true);
         assert_eq!(p["frequency"], 14_074_000);
         assert_eq!(p["callsign"], "PY4KS");
@@ -693,16 +758,20 @@ mod tests {
 
     #[test]
     fn om_ingestion_settings_are_taken_over() {
-        let f = parse_ingestion(r#"{"apiKey":"omlog_abc","myCallsign":"py4ks","myGrid":"GH80AC"}"#).unwrap();
+        let f = parse_ingestion(r#"{"apiKey":"omlog_abc","myCallsign":"py4ks","myGrid":"GH80AC"}"#)
+            .unwrap();
         assert_eq!(f.url, "https://omlogger.qsl.br/api");
         assert_eq!(f.key, "omlog_abc");
         assert_eq!(f.callsign, "PY4KS");
         assert_eq!(f.grid, "GH80AC");
-        let f = parse_ingestion(r#"{"apiKey":"k","backendBaseUrl":"http://10.0.0.2:8080/api/"}"#).unwrap();
+        let f = parse_ingestion(r#"{"apiKey":"k","backendBaseUrl":"http://10.0.0.2:8080/api/"}"#)
+            .unwrap();
         assert_eq!(f.url, "http://10.0.0.2:8080/api");
-        let f = parse_ingestion(r#"{"apiKey":"k","backendUrl":"https://x.org/api/ingestion/qso"}"#).unwrap();
+        let f = parse_ingestion(r#"{"apiKey":"k","backendUrl":"https://x.org/api/ingestion/qso"}"#)
+            .unwrap();
         assert_eq!(f.url, "https://x.org/api");
-        let f = parse_ingestion(r#"{"apiKey":"k","backendWsUrl":"wss://x.org/ingestion/rx"}"#).unwrap();
+        let f =
+            parse_ingestion(r#"{"apiKey":"k","backendWsUrl":"wss://x.org/ingestion/rx"}"#).unwrap();
         assert_eq!(f.url, "https://x.org");
         assert!(parse_ingestion(r#"{"myCallsign":"PY4KS"}"#).is_none());
         assert!(parse_ingestion("not json").is_none());
