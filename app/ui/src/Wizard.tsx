@@ -256,6 +256,11 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
               <>
                 <h3>{t("wz.hear.q")}</h3>
                 <p className="explain">{t("wz.hear.text")}</p>
+                <div className="field">{t("wz.hear.in")}
+                  <Select wide label={t("wz.hear.in")} value={d.input}
+                    options={inputs.map((i): Opt => [i.id, deviceLabel(radios, "rx", i.id, i.name)])}
+                    onChange={chooseCard} />
+                </div>
                 <div className="bigmeter"><Meter db={levels[d.input]} /></div>
                 {heard === null && (
                   <div className="acts">
