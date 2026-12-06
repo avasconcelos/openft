@@ -370,3 +370,5 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .spin { display:inline-block; width:16px; height:16px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; vertical-align:-3px; }
 @keyframes spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration:2.4s; } }
+.logview .ghost.danger { color:var(--me); border-color:color-mix(in srgb, var(--me) 50%, var(--line)); }
+.logview .report p { margin:0 0 16px; color:var(--muted); font-size:14px; line-height:1.45; }

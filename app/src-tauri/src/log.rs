@@ -317,6 +317,20 @@ pub fn export(path: &Path, contacts: &[Contact]) -> std::io::Result<()> {
     std::fs::write(path, text)
 }
 
+/// Empties the log at `path`, first copying it to a dated file beside it
+/// (`log-YYYYMMDD-HHMMSS.adi`) that later changes never overwrite.
+/// Returns that copy's path, or None when there was no log.
+pub fn clear(path: &Path, now_ms: i64) -> std::io::Result<Option<std::path::PathBuf>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let (d, t) = date_time(now_ms);
+    let copy = path.with_file_name(format!("log-{d}-{t}.adi"));
+    std::fs::copy(path, &copy)?;
+    write_all(path, &[])?;
+    Ok(Some(copy))
+}
+
 /// Every contact in the log at `path` (none if there is no log yet).
 pub fn read(path: &Path) -> std::io::Result<Vec<Contact>> {
     match std::fs::read_to_string(path) {
@@ -418,6 +432,18 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         export(&path, &[contact()]).unwrap();
         assert_eq!(read(&path).unwrap(), [contact()]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn clearing_keeps_a_dated_copy() {
+        let path = temp_log("clear");
+        assert_eq!(clear(&path, 0).unwrap(), None);
+        append(&path, &contact()).unwrap();
+        let copy = clear(&path, 1_765_000_005_000).unwrap().unwrap();
+        assert!(copy.ends_with("log-20251206-054645.adi"), "{copy:?}");
+        assert!(read(&path).unwrap().is_empty());
+        assert_eq!(read(&copy).unwrap(), [contact()]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

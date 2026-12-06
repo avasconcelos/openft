@@ -41,11 +41,13 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [report, setReport] = useState<api.ImportReport | null>(null);
+  const [askClear, setAskClear] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || busy) return;
-      if (report) setReport(null);
+      if (askClear) setAskClear(false);
+      else if (report) setReport(null);
       else if (editing) setEditing(null);
       else if (deleting) setDeleting(null);
       else if (askDeleteSel) setAskDeleteSel(false);
@@ -53,7 +55,7 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editing, deleting, askDeleteSel, report, busy, onClose]);
+  }, [editing, deleting, askDeleteSel, report, askClear, busy, onClose]);
 
   const options = useMemo(() => choices(all), [all]);
   const rows = useMemo(() => {
@@ -95,6 +97,17 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
     const n = selectedRows.length;
     store(all.filter((c) => !selected.has(keyOf(c))), t("lv.deletedN", { n }));
     setSelected(new Set());
+  };
+  const clearAll = async () => {
+    setAskClear(false);
+    setError(null);
+    try {
+      const copy = await api.clearLog();
+      setUndo(all);
+      setSelected(new Set());
+      onChange([]);
+      setNote(t("lv.cleared", { file: copy?.split(/[\\/]/).pop() ?? "" }));
+    } catch (e) { setError(String(e)); }
   };
   const saveEdit = (old: api.Contact, edited: api.Contact) => {
     setEditing(null);
@@ -159,6 +172,7 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
           ...(anyFilter ? [[t("lv.exp.shown", { n: rows.length }), () => exportAdif(rows)] as [string, () => void]] : []),
           ...(selected.size ? [[t("lv.exp.selected", { n: selectedRows.length }), () => exportAdif(selectedRows)] as [string, () => void]] : []),
         ]} />
+        <button className="ghost danger" onClick={() => setAskClear(true)} disabled={!all.length || !!busy}>{t("lv.clearAll")}</button>
         <button className="close" onClick={onClose} aria-label={t("lv.close")}>✕</button>
       </header>
       <div className="filters">
@@ -259,6 +273,18 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
         </div>
       )}
       {busy && <div className="busy" role="status"><span className="spin" aria-hidden /> {t("lv.importing")}</div>}
+      {askClear && (
+        <div className="busy" role="alertdialog" aria-label={t("lv.clearAll")}>
+          <div className="report">
+            <h3>{t("lv.clearAsk", { n: all.length })}</h3>
+            <p>{t("lv.clearHint")}</p>
+            <div className="acts">
+              <button className="btn plain" onClick={() => setAskClear(false)} autoFocus>{t("lv.cancel")}</button>
+              <button className="btn stop" onClick={clearAll}>{t("lv.clearAll")}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {report && (
         <div className="busy" role="dialog" aria-label={t("lv.rep.title")}>
           <div className="report">

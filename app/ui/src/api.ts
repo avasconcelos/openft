@@ -101,6 +101,8 @@ export interface ImportReport {
 }
 export const importLog = (path: string) => invoke<ImportReport>("import_log", { path });
 /** Writes the given contacts (filtered or selected) as ADIF at `path`; resolves to their number. */
+/** Empties the log after copying it to a dated file; resolves to that file (null if there was no log). */
+export const clearLog = () => invoke<string | null>("clear_log");
 export const exportContacts = (path: string, contacts: Contact[]) => invoke<number>("export_contacts", { path, contacts });
 
 export type RigEvent =
