@@ -45,7 +45,8 @@ export function Wizard({ radios, names, onDone, onManual, onClose }: {
 }) {
   const [d, setD] = useState<Draft>({ model: -1, modelName: "", port: "", baud: 19200, input: "", output: "", ptt: "cat", name: "" });
   const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
-  const steps = stepsFor(Math.max(d.model, 0));
+  // until the model is chosen, count the steps of a radio with CAT
+  const steps = stepsFor(d.model === 0 ? 0 : 1);
   const [step, setStep] = useState<Step>("model");
   const at = steps.indexOf(step);
   const [models, setModels] = useState<{ id: number; maker: string; name: string }[]>([]);
