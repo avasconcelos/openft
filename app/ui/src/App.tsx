@@ -236,6 +236,7 @@ export function App() {
   const reply = (r: Row) => {
     const q = replyTo(r, me);
     if (!q || q.done) return;
+    setSelected(r.info.call); // a double click toggled it off and on; keep it on
     const freq = holdTx ? txHz : Math.round(r.freq);
     if (!holdTx) setTxHz(freq);
     startTx({ ...q, freq });
@@ -251,9 +252,23 @@ export function App() {
     if (!holdTx) setTxHz(freq);
   };
   const choose = (r: Row) => {
+    // clicking the selected station again lets it go
+    if (r.info.call && r.info.call === selected) return setSelected(null);
     setSelected(r.info.call);
     pick(Math.round(r.freq), false);
   };
+  // Esc lets the selection go too
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && setSelected(null);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, []);
+  // and so does the end of a contact (done, stopped or failed)
+  const hadQso = useRef(false);
+  useEffect(() => {
+    if (hadQso.current && !qso) setSelected(null);
+    hadQso.current = !!qso;
+  }, [qso]);
 
   const switchRadio = async (id: string) => {
     if (!settings) return;
@@ -295,7 +310,7 @@ export function App() {
         </div>
       </header>
 
-      <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} onPick={pick} onMarker={setSelected} />
+      <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
         <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} />

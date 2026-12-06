@@ -413,3 +413,11 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .settings .worked-preview .row { cursor:default; grid-template-columns:22px minmax(96px,124px) 1fr; }
 /* tooltips are always solid: the tag colours above would make them see-through */
 .tip.tag, .tip.plain { background-color:var(--raised); }
+/* the same stripe on the waterfall's call markers */
+.marker[class*=" w-"] { padding-left:9px; overflow:hidden; }
+.marker[class*=" w-"]::before { content:""; position:absolute; left:2px; top:3px; bottom:3px; width:3px; border-radius:2px; }
+.marker.w-country::before { background:var(--new); }
+.marker.w-call::before { background:var(--accent); }
+.marker.w-band::before { background:color-mix(in srgb, var(--accent) 40%, transparent); }
+.marker.w-dupe { opacity:.55; }
+.marker.w-dupe:hover { opacity:1; }
