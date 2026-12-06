@@ -434,4 +434,4 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .settings .target .del { position:relative; background:none; border:1px solid transparent; border-radius:6px; color:var(--muted); width:28px; height:28px; cursor:pointer; }
 .settings .target .del:hover { color:var(--me); border-color:var(--line); }
 .settings .menu.left { align-self:flex-start; }
-.pick.band .mode { color:var(--muted); font-size:12px; font-weight:400; margin-left:-2px; }
+.seg.modes button { font:600 12px "JetBrains Mono", monospace; padding:3px 9px; }
