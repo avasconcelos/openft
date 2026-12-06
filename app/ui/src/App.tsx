@@ -19,6 +19,7 @@ import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
 import { indexLog, workedState, workedTip, type WorkedScope, type WorkedState } from "./worked";
 import { humanError, knownError } from "./errors";
+import { localHm, localHms } from "./localtime";
 
 const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"], ["new", "filter.new"]];
 /** Good input level range, WSJT-X scale (dB). */
@@ -497,7 +498,7 @@ function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots
       {slots.length === 0 && <div className="empty">{empty}</div>}
       {slots.map((s) => (
         <div key={s.startMs + s.label}>
-          <div className="slot-sep mono">{s.label.replace(/(\d\d)(\d\d)(\d\d)/, "$1:$2:$3")}</div>
+          <div className="slot-sep mono">{localHms(s.startMs)}</div>
           {s.rows.map((r, i) => {
             const w = worked(r);
             return (
@@ -518,7 +519,7 @@ function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots
 
 /** Today's last contacts, under "Your frequency". */
 function Contacts({ list, open, onToggle, onLog }: { list: api.Contact[]; open: boolean; onToggle: () => void; onLog: () => void }) {
-  const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+  const hhmm = localHm;
   return (
     <div className="contacts">
       <header>

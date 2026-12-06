@@ -54,7 +54,7 @@ export function workedState(
 
 /** The tooltip for a state: what the colour means, and the last contact. */
 export function workedTip(w: { state: WorkedState; last?: Contact }, country: string): string {
-  const last = w.last && { band: w.last.band, mode: w.last.mode, date: new Date(w.last.startMs).toLocaleDateString(locale(), { timeZone: "UTC" }) };
+  const last = w.last && { band: w.last.band, mode: w.last.mode, date: new Date(w.last.startMs).toLocaleDateString(locale()) };
   if (w.state === "country") return t("worked.country", { country });
   if (w.state === "call") return t("worked.call");
   if (w.state === "band") return t("worked.band", last ?? {});

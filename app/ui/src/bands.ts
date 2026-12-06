@@ -1,3 +1,4 @@
+import { dayStart } from "./localtime";
 /** FT8 dial frequencies, Hz. */
 export const BANDS: [band: string, dialHz: number][] = [
   ["160m", 1_840_000], ["80m", 3_573_000], ["60m", 5_357_000], ["40m", 7_074_000],
@@ -18,8 +19,8 @@ export const dialOf = (band: string, mode: FtMode = "FT8") => bandsFor(mode).fin
 /** Slot length, ms. */
 export const slotMsOf = (mode: FtMode = "FT8") => (mode === "FT4" ? 7_500 : 15_000);
 
-/** Contacts made on the current UTC day (the day loggers use). */
-export const isToday = (ms: number, now = Date.now()) => Math.floor(ms / 86_400_000) === Math.floor(now / 86_400_000);
+/** Contacts made today, on the local clock (the screen shows local time). */
+export const isToday = (ms: number, now = Date.now()) => dayStart(ms) === dayStart(now);
 
 /** Amateur band edges, Hz (widest of the three ITU regions). */
 const EDGES: [band: string, lo: number, hi: number][] = [
