@@ -398,3 +398,18 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .menu [role="menu"] .find { position:sticky; top:-4px; z-index:1; margin:-4px -4px 4px; padding:9px 12px; border:0; border-bottom:1px solid var(--line); border-radius:9px 9px 0 0; background:var(--raised); color:var(--text); font:14px "Atkinson Hyperlegible", sans-serif; outline:none; }
 .menu [role="menu"] .none { padding:8px 10px; color:var(--muted); font-size:13px; }
 .logview tr.editing .pick.select { padding:3px 8px; }
+
+/* how a heard station relates to the log: a stripe beside the row */
+.row { position:relative; }
+.row[class*=" w-"]::before { content:""; position:absolute; left:1px; top:5px; bottom:5px; width:3px; border-radius:2px; }
+.row.w-country::before { background:var(--new); }
+.row.w-call::before { background:var(--accent); }
+.row.w-band::before { background:color-mix(in srgb, var(--accent) 40%, transparent); }
+.row.w-dupe { opacity:.5; }
+.row.w-dupe:hover, .row.w-dupe[aria-selected="true"] { opacity:.85; }
+.row .call .c { cursor:default; }
+.tip.plain { padding:5px 10px; color:var(--text); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.35); font-size:13px; white-space:nowrap; }
+.settings .worked-preview { border:1px solid var(--line); border-radius:9px; background:var(--bg); padding:6px 4px; margin-top:4px; }
+.settings .worked-preview .row { cursor:default; grid-template-columns:22px minmax(96px,124px) 1fr; }
+/* tooltips are always solid: the tag colours above would make them see-through */
+.tip.tag, .tip.plain { background-color:var(--raised); }

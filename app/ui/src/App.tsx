@@ -6,14 +6,15 @@ import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type S
 import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
 import { Menu, type Item } from "./Menu";
-import { describe, type Info } from "./message";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
 import { radioName, SettingsScreen, usable, type Prefs, type Tab } from "./Settings";
 import { HzField, OutputDrawer, TxBar } from "./Tx";
+import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
+import { indexLog, workedState, workedTip, type WorkedScope, type WorkedState } from "./worked";
 
-const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"]];
+const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"], ["new", "filter.new"]];
 /** Good input level range, WSJT-X scale (dB). */
 const LEVEL_LOW = 30, LEVEL_HIGH = 60, LEVEL_MAX = 90;
 /** Where to aim the average: the middle of the good range. */
@@ -32,12 +33,13 @@ function loadPrefs(): Prefs {
     wait73: stored("wait-73", "1") === "1",
     policy: stored("cq-policy", "strongest") as CqPolicy,
     holdTx: stored("hold-tx", "0") === "1",
+    worked: stored("worked-scope", "band") as WorkedScope,
   };
 }
 
 function storePrefs(p: Prefs) {
   const set = (k: string, v: string) => localStorage.setItem(`openft-${k}`, v);
-  set("lang", p.lang); set("theme", p.theme); set("wf-colors", p.colors); set("cq-policy", p.policy);
+  set("lang", p.lang); set("theme", p.theme); set("wf-colors", p.colors); set("cq-policy", p.policy); set("worked-scope", p.worked);
   set("advanced", p.advanced ? "1" : "0"); set("wait-73", p.wait73 ? "1" : "0"); set("hold-tx", p.holdTx ? "1" : "0");
 }
 
@@ -183,7 +185,14 @@ export function App() {
   }, []);
 
   const myCall = settings?.callsign ?? "";
-  const band = useMemo(() => visible(history, filter, myCall), [history, filter, myCall]);
+  // how each heard station relates to the log (the stripe beside it)
+  const logIndex = useMemo(() => (contacts ? indexLog(contacts) : null), [contacts]);
+  const workedOf = useCallback((r: Row): Worked | null => {
+    if (!logIndex || r.tx) return null;
+    const w = workedState(logIndex, r.info.call, r.country, onBand, "FT8", prefs.worked);
+    return w && { state: w.state, tip: workedTip(w, r.country ? countryName(r.country, r.flag) : "") };
+  }, [logIndex, onBand, prefs.worked]);
+  const band = useMemo(() => visible(history, filter, myCall, 0, (r) => workedOf(r)?.state === "country"), [history, filter, myCall, workedOf]);
   const mine = useMemo(() => withSent(visible(history, "rx", myCall, rxHz), txLog, myCall).filter((s) => s.startMs >= mineSince).slice(-16), [history, myCall, rxHz, txLog, mineSince]);
   const markers = useMemo(() => (history.length ? visible(history.slice(-1), "all", myCall)[0]?.rows.filter((r) => r.info.call) ?? [] : []), [history, myCall]);
 
@@ -298,14 +307,14 @@ export function App() {
             </div>
             <button className="ghost" onClick={() => setHistory([])}>{t("pane.clear")}</button>
           </header>
-          <DecodeList slots={band} selected={selected} onPick={choose} onReply={reply} empty={history.length ? t("empty.filter") : t("empty.band")} />
+          <DecodeList slots={band} worked={workedOf} selected={selected} onPick={choose} onReply={reply} empty={history.length ? t("empty.filter") : t("empty.band")} />
         </section>
         <section className="pane">
           <header>
             <h2>{t("pane.mine")}</h2><span className="raw mono">{rxHz} Hz</span>
             <button className="ghost" onClick={() => setMineSince(Date.now())}>{t("pane.clear")}</button>
           </header>
-          <DecodeList slots={mine} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
+          <DecodeList slots={mine} worked={workedOf} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
           <Contacts list={(contacts ?? []).filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={setTxHz} power={power} onPower={(v) => {
@@ -358,7 +367,9 @@ function Dot({ state, text }: { state: "ok" | "wait" | "warn" | "bad"; text: str
   );
 }
 
-function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: ReturnType<typeof visible>; selected: string | null; onPick: (r: Row) => void; onReply: (r: Row) => void; empty: string }) {
+type Worked = { state: WorkedState; tip: string };
+
+function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots: ReturnType<typeof visible>; worked: (r: Row) => Worked | null; selected: string | null; onPick: (r: Row) => void; onReply: (r: Row) => void; empty: string }) {
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   useEffect(() => {
@@ -374,15 +385,18 @@ function DecodeList({ slots, selected, onPick, onReply, empty }: { slots: Return
       {slots.map((s) => (
         <div key={s.startMs + s.label}>
           <div className="slot-sep mono">{s.label.replace(/(\d\d)(\d\d)(\d\d)/, "$1:$2:$3")}</div>
-          {s.rows.map((r, i) => (
-            <div key={i} className={`row${r.tx ? " sent" : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
+          {s.rows.map((r, i) => {
+            const w = worked(r);
+            return (
+            <div key={i} className={`row${r.tx ? " sent" : ""}${w ? ` w-${w.state}` : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
               {r.flag ? <span className={`flag fi fi-${r.flag}`} title={r.country ?? ""} /> : <span />}
-              <span className="call">{r.info.call ?? "—"}<span className="where">{[r.country && countryName(r.country, r.flag), r.info.grid].filter(Boolean).join(" · ")}</span></span>
+              <span className="call"><span className="c" onMouseEnter={w ? (e) => showText(e, w.tip) : undefined} onMouseLeave={hideTip}>{r.info.call ?? "—"}</span><span className="where">{[r.country && countryName(r.country, r.flag), r.info.grid].filter(Boolean).join(" · ")}</span></span>
               <span className={`text mono k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
               {r.tx ? <span className="txmark mono">TX</span> : <Bars snr={r.snr} />}
               {r.tx ? <span className="adv" /> : <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>}
             </div>
-          ))}
+            );
+          })}
         </div>
       ))}
     </div>
@@ -458,27 +472,3 @@ function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz }: { open: boole
   );
 }
 
-type Tip = { info: Info; x: number; y: number } | null;
-let setTipGlobal: (t: Tip) => void = () => {};
-
-function showTip(e: React.MouseEvent, info: Info) {
-  const r = e.currentTarget.getBoundingClientRect();
-  setTipGlobal({ info, x: r.left, y: r.bottom + 6 });
-}
-function hideTip() {
-  setTipGlobal(null);
-}
-
-/** One tooltip for the whole window, in the theme's colours. */
-export function TipLayer() {
-  const [tip, setTip] = useState<Tip>(null);
-  setTipGlobal = setTip;
-  if (!tip) return null;
-  const x = Math.min(tip.x, window.innerWidth - 340);
-  const below = tip.y + 80 < window.innerHeight;
-  return (
-    <span className={`tip tag k-${tip.info.kind}`} role="tooltip" style={below ? { left: x, top: tip.y } : { left: x, bottom: window.innerHeight - tip.y + 30 }}>
-      {describe(tip.info)}
-    </span>
-  );
-}
