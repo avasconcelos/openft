@@ -48,6 +48,12 @@ impl Output for Playback {
 /// radio is keyed by the audio itself (VOX).
 pub trait Keyer: Send + Sync + 'static {
     fn key(&self, on: bool) -> Result<(), String>;
+    /// Stop: unkeys on a path of its own, never waiting for a key command in
+    /// progress, and confirms with the radio when it can. Err: the radio may
+    /// still be on the air.
+    fn unkey_now(&self) -> Result<(), String> {
+        self.key(false)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -80,6 +86,8 @@ pub enum Halt {
     Watchdog,
     /// The message could not be encoded.
     BadMessage,
+    /// Stop could not get the radio off the air: the operator must.
+    StillOnAir,
 }
 
 #[derive(Debug, Clone)]
@@ -194,9 +202,21 @@ impl Tx {
         }
     }
 
-    /// Stops transmitting now, unkeying the radio.
+    /// Stops transmitting now, before anything else: the audio goes silent
+    /// (a VOX radio drops out), the radio is unkeyed on a path of its own
+    /// without waiting for a key command in progress, and once that command
+    /// is over it is unkeyed again, in case it went through late.
     pub fn halt(&self) {
+        self.output.stop();
         let key = self.keyer();
+        if let Some(k) = &key {
+            if let Err(e) = k.unkey_now() {
+                (self.emit)(TxEvent::Halted {
+                    why: Halt::StillOnAir,
+                    detail: e,
+                });
+            }
+        }
         stop_now(&mut self.lock(), &*self.output, key.as_deref(), &*self.emit);
     }
 
@@ -226,10 +246,14 @@ impl Drop for Tx {
     }
 }
 
-/// Drops the request, silences the audio and unkeys the radio.
+/// Drops the request, silences the audio and unkeys the radio. The unkey
+/// command always goes out: what openft believes about the radio may be wrong.
 fn stop_now(s: &mut State, out: &dyn Output, key: Option<&dyn Keyer>, emit: &dyn Fn(TxEvent)) {
     s.request = None;
     out.stop();
+    if key.is_some() {
+        s.keyed = true;
+    }
     set_key(s, key, false, emit);
 }
 
@@ -239,6 +263,10 @@ fn set_key(s: &mut State, key: Option<&dyn Keyer>, on: bool, emit: &dyn Fn(TxEve
     let Some(k) = key else { return true };
     if s.keyed == on {
         return true;
+    }
+    if on {
+        // from here on the radio may be on the air, whatever its answer says
+        s.keyed = true;
     }
     match k.key(on) {
         Ok(()) => {
@@ -494,6 +522,87 @@ mod tests {
             1
         );
         assert!(!ev.iter().any(|e| matches!(e, TxEvent::OnAir { .. })));
+    }
+
+    #[test]
+    fn a_key_command_that_fails_may_still_have_keyed_the_radio_so_it_is_unkeyed() {
+        // e.g. the radio went on the air but its answer timed out
+        let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
+        key.refuse_on.store(true, Ordering::Relaxed);
+        request(&mut s, "CQ PY4KS GH80", true, T0);
+        run_keyed(&mut s, &out, Some(&key), T0, T0 + 20.0);
+        assert_eq!(key.sent(), [false], "T 0 goes out after the failed T 1");
+    }
+
+    #[test]
+    fn stop_always_unkeys_whatever_openft_believes() {
+        let (mut s, out, key) = (State::default(), Fake::default(), FakeKey::default());
+        stop_now(&mut s, &out, Some(&key), &|_| {});
+        assert_eq!(key.sent(), [false]);
+    }
+
+    /// A radio whose answer to "T 1" takes 2 s.
+    #[derive(Default)]
+    struct SlowKey {
+        sent: Mutex<Vec<&'static str>>,
+    }
+    impl Keyer for SlowKey {
+        fn key(&self, on: bool) -> Result<(), String> {
+            if on {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            self.sent
+                .lock()
+                .unwrap()
+                .push(if on { "T 1" } else { "T 0" });
+            Ok(())
+        }
+        fn unkey_now(&self) -> Result<(), String> {
+            self.sent.lock().unwrap().push("stop");
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stop_does_not_wait_for_a_key_command_in_progress() {
+        let tx = Tx::new(Arc::new(Fake::default()), Arc::new(|_| {}));
+        let key = Arc::new(SlowKey::default());
+        tx.set_keyer(Some(key.clone()));
+        key.sent.lock().unwrap().clear();
+        {
+            // on the air since a second ago: the next tick keys
+            let mut s = tx.lock();
+            let now = now_s();
+            s.request = Some(Request {
+                message: "CQ PY4KS GH80".into(),
+                freq_hz: 1500.0,
+                even: true,
+            });
+            s.last_user_s = now;
+            s.queued = Some((((now - 1.0) * 1000.0) as i64, "CQ PY4KS GH80".into()));
+        }
+        std::thread::sleep(Duration::from_millis(300)); // "T 1" is now hanging
+        let t = std::time::Instant::now();
+        let tx = Arc::new(tx);
+        let stopper = {
+            let tx = tx.clone();
+            std::thread::spawn(move || tx.halt())
+        };
+        while !key.sent.lock().unwrap().contains(&"stop") {
+            assert!(
+                t.elapsed() < Duration::from_millis(300),
+                "stop waited for T 1"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stopper.join().unwrap();
+        let sent = key.sent.lock().unwrap().clone();
+        assert_eq!(sent.first(), Some(&"stop"), "{sent:?}");
+        assert_eq!(
+            sent.last(),
+            Some(&"T 0"),
+            "unkeyed again after a late T 1: {sent:?}"
+        );
     }
 
     #[test]
