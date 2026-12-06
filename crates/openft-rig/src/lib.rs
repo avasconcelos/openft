@@ -17,11 +17,11 @@ pub const NET_RIGCTL: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RigError {
-    #[error("Hamlib (rigctld) não está instalado")]
+    #[error("Hamlib (rigctld) is not installed")]
     NotInstalled,
-    #[error("o rádio não respondeu: {0}")]
+    #[error("the radio did not answer: {0}")]
     NoAnswer(String),
-    #[error("o rádio recusou o comando (Hamlib {0})")]
+    #[error("the radio refused the command (Hamlib {0})")]
     Refused(i32),
     #[error("{0}")]
     Io(#[from] std::io::Error),
@@ -122,7 +122,7 @@ impl Rigctld {
                 }));
             }
             if Instant::now() > deadline {
-                return Err(RigError::NoAnswer("rigctld não abriu a tempo".into()));
+                return Err(RigError::NoAnswer("rigctld did not start in time".into()));
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -156,10 +156,10 @@ impl Rig {
         let sock = addr
             .to_socket_addrs()?
             .next()
-            .ok_or_else(|| RigError::NoAnswer(format!("endereço inválido: {addr}")))?;
+            .ok_or_else(|| RigError::NoAnswer(format!("invalid address: {addr}")))?;
         let writer = TcpStream::connect_timeout(&sock, ANSWER_TIMEOUT).map_err(|e| {
             if e.kind() == std::io::ErrorKind::ConnectionRefused {
-                RigError::NoAnswer(format!("nenhum rigctld rodando em {addr}"))
+                RigError::NoAnswer(format!("no rigctld running at {addr}"))
             } else {
                 RigError::Io(e)
             }
@@ -175,7 +175,7 @@ impl Rig {
     fn line(&mut self) -> Result<String, RigError> {
         let mut s = String::new();
         match self.reader.read_line(&mut s) {
-            Ok(0) => Err(RigError::NoAnswer("conexão fechada".into())),
+            Ok(0) => Err(RigError::NoAnswer("connection closed".into())),
             Ok(_) => Ok(s.trim().to_string()),
             Err(e)
                 if matches!(
@@ -201,9 +201,7 @@ impl Rig {
             if let Some(code) = l.strip_prefix("RPRT ") {
                 return match code.trim().parse::<i32>().unwrap_or(-1) {
                     0 if out.len() == n => Ok(out),
-                    0 => Err(RigError::NoAnswer(format!(
-                        "resposta incompleta para {cmd}"
-                    ))),
+                    0 => Err(RigError::NoAnswer(format!("incomplete answer to {cmd}"))),
                     c => Err(RigError::Refused(c)),
                 };
             }
@@ -331,7 +329,7 @@ mod tests {
         let err = Rig::connect(&format!("127.0.0.1:{port}")).err().unwrap();
         assert_eq!(
             err.to_string(),
-            format!("o rádio não respondeu: nenhum rigctld rodando em 127.0.0.1:{port}")
+            format!("the radio did not answer: no rigctld running at 127.0.0.1:{port}")
         );
     }
 

@@ -303,8 +303,10 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .settings .radios button[aria-pressed="true"] { border-color:var(--accent); color:var(--text); background:color-mix(in srgb, var(--accent) 12%, transparent); }
 .settings .radios .add { border-style:dashed; }
 .settings .row-acts { display:flex; gap:8px; }
-.settings .rig { border:1px solid var(--line); border-radius:9px; padding:8px 12px 12px; display:flex; flex-direction:column; gap:10px; margin:0; }
-.settings .rig legend { padding:0 6px; font-size:13px; color:var(--muted); }
+.settings .rig { min-width:0; min-inline-size:0; border:1px solid var(--line); border-radius:9px; padding:6px 14px 14px; display:flex; flex-direction:column; gap:10px; margin:0; }
+/* the border runs up to the title, with just a hair of space around it */
+.settings .rig legend { width:max-content; align-self:flex-start; margin-left:-4px; padding:0 4px; font-size:13px; color:var(--muted); }
+.settings .rig .seg { flex-wrap:wrap; max-width:100%; }
 .settings .rig p { margin:0; color:var(--muted); font-size:12px; }
 .settings .rig .row2 { display:flex; gap:8px; align-items:flex-end; }
 .settings .rig .row2 > .field { flex:1; min-width:0; }
@@ -456,3 +458,9 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .settings .psk-box { display:grid; gap:6px; margin-top:18px; padding-top:14px; border-top:1px solid var(--line); }
 .settings .psk-box h3 { margin:0; font-size:14px; }
 .settings .psk-state { color:var(--text); }
+
+/* taking over from WSJT-X */
+.settings .wsjtx-offer { display:flex; align-items:center; gap:14px; padding:12px 14px; border:1px solid color-mix(in srgb, var(--accent) 55%, var(--line)); background:color-mix(in srgb, var(--accent) 8%, transparent); border-radius:10px; }
+.settings .wsjtx-offer > div:first-child { display:grid; gap:3px; flex:1; min-width:0; }
+.settings .wsjtx-offer small { margin:0; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.settings .wsjtx-offer .acts { display:flex; gap:8px; flex:none; }

@@ -6,6 +6,7 @@ import { countryName } from "./country";
 import { getLang, t, type Key } from "./i18n";
 import { applyFilters, choices, keyOf, NO_FILTERS, sortBy, type Filters, type Period, type SortKey } from "./logbook";
 import { Menu, Select } from "./Menu";
+import { humanError } from "./errors";
 
 const COLUMNS: [SortKey | null, Key | null][] = [
   ["startMs", "lv.col.when"], ["call", "lv.col.call"], ["country", "lv.col.country"], ["grid", "lv.col.grid"],
@@ -36,7 +37,8 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
   const [editing, setEditing] = useState<api.Contact | null>(null);
   const [deleting, setDeleting] = useState<api.Contact | null>(null);
   const [askDeleteSel, setAskDeleteSel] = useState(false);
-  const [undo, setUndo] = useState<api.Contact[] | null>(null);
+  /** What "Undo" does: take these out and put those back. */
+  const [undo, setUndo] = useState<{ remove: api.Contact[]; add: api.Contact[] } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
@@ -82,20 +84,24 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
   const last = Math.min(rows.length, Math.ceil((view.top + view.height) / ROW) + EXTRA_ROWS);
 
   const setFilter = (patch: Partial<Filters>) => { setFilters((f) => ({ ...f, ...patch })); box.current?.scrollTo({ top: 0 }); };
-  const store = (list: api.Contact[], msg: string | null) => {
+  /** Saves a change: only the contacts taken out and put in travel, not the whole log. */
+  const store = (remove: api.Contact[], add: api.Contact[], msg: string | null, then?: (added: api.Contact[]) => void) => {
     setError(null);
-    return api.saveLog(list).then((saved) => { onChange(saved); setNote(msg); }).catch((e) => setError(String(e)));
+    return api.changeLog(remove, add).then((added) => {
+      const out = new Set(remove);
+      onChange([...all.filter((x) => !out.has(x)), ...added]);
+      setNote(msg);
+      then?.(added);
+    }).catch((e) => setError(humanError(e)));
   };
   const remove = (c: api.Contact) => {
     setDeleting(null);
-    setUndo(all);
-    store(all.filter((x) => x !== c), t("lv.deleted", { call: c.call }));
+    store([c], [], t("lv.deleted", { call: c.call }), () => setUndo({ remove: [], add: [c] }));
   };
   const removeSelected = () => {
     setAskDeleteSel(false);
-    setUndo(all);
-    const n = selectedRows.length;
-    store(all.filter((c) => !selected.has(keyOf(c))), t("lv.deletedN", { n }));
+    const gone = all.filter((c) => selected.has(keyOf(c)));
+    store(gone, [], t("lv.deletedN", { n: gone.length }), () => setUndo({ remove: [], add: gone }));
     setSelected(new Set());
   };
   const clearAll = async () => {
@@ -103,16 +109,16 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
     setError(null);
     try {
       const copy = await api.clearLog();
-      setUndo(all);
+      setUndo({ remove: [], add: all });
       setSelected(new Set());
       onChange([]);
       setNote(t("lv.cleared", { file: copy?.split(/[\\/]/).pop() ?? "" }));
-    } catch (e) { setError(String(e)); }
+    } catch (e) { setError(humanError(e)); }
   };
   const saveEdit = (old: api.Contact, edited: api.Contact) => {
     setEditing(null);
     setUndo(null);
-    store(all.map((x) => (x === old ? edited : x)), null);
+    store([old], [edited], null);
   };
   const toggle = (c: api.Contact, index: number, shift: boolean) => {
     const next = new Set(selected);
@@ -129,8 +135,10 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
     for (const r of rows) on ? next.add(keyOf(r)) : next.delete(keyOf(r));
     setSelected(next);
   };
-  const importAdif = async () => {
-    const path = await open({ multiple: false, filters: adifFilter });
+  const [wsjtxLog, setWsjtxLog] = useState<string | null>(null);
+  useEffect(() => { api.findWsjtx().then((w) => setWsjtxLog(w?.log ?? null)).catch(() => {}); }, []);
+  const importAdif = async (from?: string) => {
+    const path = from ?? await open({ multiple: false, filters: adifFilter });
     if (!path) return;
     setError(null);
     setBusy("importing");
@@ -139,13 +147,13 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
       if (r.added.length) onChange(await api.getLog());
       setUndo(null);
       setReport(r);
-    } catch (e) { setError(String(e)); } finally { setBusy(null); }
+    } catch (e) { setError(humanError(e)); } finally { setBusy(null); }
   };
   const exportAdif = async (list: api.Contact[] | null) => {
     const path = await save({ defaultPath: "openft.adi", filters: adifFilter });
     if (!path) return;
     setError(null);
-    (list ? api.exportContacts(path, list) : api.exportLog(path)).then((n) => setNote(t("lv.exported", { n }))).catch((e) => setError(String(e)));
+    (list ? api.exportContacts(path, list) : api.exportLog(path)).then((n) => setNote(t("lv.exported", { n }))).catch((e) => setError(humanError(e)));
   };
   const head = (key: SortKey | null, label: Key | null, i: number) => {
     const name = label ? t(label) : "";
@@ -166,7 +174,12 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
       <header>
         <h2>{t("lv.title")} <span className="count">{anyFilter ? t("lv.shown", { n: rows.length, total: all.length }) : all.length}</span></h2>
         <div className="spacer" />
-        <button className="ghost" onClick={importAdif} disabled={!!busy || contacts === null}>{t("lv.import")}</button>
+        {wsjtxLog && !busy && contacts !== null ? (
+          <Menu align="left" label={<>{t("lv.import")}<span className="chev" aria-hidden> ▾</span></>}
+            items={[[t("lv.import.file"), () => importAdif()], [t("lv.import.wsjtx"), () => importAdif(wsjtxLog)]]} />
+        ) : (
+          <button className="ghost" onClick={() => importAdif()} disabled={!!busy || contacts === null}>{t("lv.import")}</button>
+        )}
         <Menu label={<>{t("lv.export")} <span className="chev" aria-hidden>▾</span></>} className="ghost" items={[
           [t("lv.exp.all", { n: all.length }), () => exportAdif(null)],
           ...(anyFilter ? [[t("lv.exp.shown", { n: rows.length }), () => exportAdif(rows)] as [string, () => void]] : []),
@@ -197,7 +210,7 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
       {(note || error) && (
         <div className={`note${error ? " bad" : ""}`}>
           {error ?? note}
-          {!error && undo && <button className="ghost" onClick={() => { store(undo, t("lv.restored")); setUndo(null); }}>{t("lv.undo")}</button>}
+          {!error && undo && <button className="ghost" onClick={() => { store(undo.remove, undo.add, t("lv.restored")); setUndo(null); }}>{t("lv.undo")}</button>}
         </div>
       )}
       <div className="table" ref={box} onScroll={(e) => setView({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })}>

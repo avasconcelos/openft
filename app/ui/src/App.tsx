@@ -14,6 +14,7 @@ import { HzField, OutputDrawer, TxBar } from "./Tx";
 import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
 import { indexLog, workedState, workedTip, type WorkedScope, type WorkedState } from "./worked";
+import { humanError, knownError } from "./errors";
 
 const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"], ["new", "filter.new"]];
 /** Good input level range, WSJT-X scale (dB). */
@@ -97,7 +98,7 @@ export function App() {
   const tune = (b: string, m: FtMode) => {
     if (!active?.rig.model) return setRadioBand(b);
     const hz = dialOf(b, m);
-    if (hz) api.rigSetFreq(hz).catch((err) => setTxError(t("radio.bandFailed", { err: String(err) })));
+    if (hz) api.rigSetFreq(hz).catch((err) => setTxError(t("radio.bandFailed", { err: humanError(err) })));
   };
   const chooseBand = (b: string) => tune(b, mode);
   /** FT8 or FT4: stops any transmission, listens in the new slots and moves to its frequency. */
@@ -107,7 +108,7 @@ export function App() {
     setQso(null);
     setHistory([]);
     setMode(m);
-    if (active) api.startListening(active.input, m).catch((err) => setLost(String(err)));
+    if (active) api.startListening(active.input, m).catch((err) => setLost(humanError(err)));
     const b = onBand || radioBand;
     if (dialOf(b, m)) tune(b, m);
   };
@@ -122,7 +123,7 @@ export function App() {
       call: q.dx, grid: q.grid ?? null, band: onBand, freqHz: dialHz + q.freq, mode,
       rstSent: q.report, rstRcvd: q.rcvd, startMs: q.startMs ?? now, endMs: now,
       myCall: settings.callsign, myGrid: settings.grid,
-    }).then((c) => setContacts((l) => [...(l ?? []), c])).catch((err) => setTxError(t("log.saveFailed", { err: String(err) })));
+    }).then((c) => setContacts((l) => [...(l ?? []), c])).catch((err) => setTxError(t("log.saveFailed", { err: humanError(err) })));
   };
   const finishRef = useRef(finish);
   finishRef.current = finish;
@@ -150,10 +151,10 @@ export function App() {
     setLevels([]);
     setRadio(null);
     if (!r) return;
-    await api.startListening(r.input, modeRef.current).catch((err) => setLost(String(err)));
-    if (r.output) await api.openOutput(r.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(String(err)));
+    await api.startListening(r.input, modeRef.current).catch((err) => setLost(humanError(err)));
+    if (r.output) await api.openOutput(r.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(humanError(err)));
     else await api.closeOutput();
-    if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
+    if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
     else api.rigConnect(NO_RIG).catch(() => {});
   }, []);
 
@@ -185,7 +186,7 @@ export function App() {
           }
           setOnAir(null);
         } else if (e.kind === "halted") {
-          setTxError(e.reason);
+          setTxError(t(`tx.halt.${e.why}`, { detail: e.detail ? humanError(e.detail) : "" }));
           setQso(null);
           setOnAir(null);
         }
@@ -247,7 +248,7 @@ export function App() {
     setLastDone(null);
     setQso({ ...q, startMs: q.startMs ?? Date.now() });
     api.txStart(message(q, me), q.freq, q.even, mode).catch((err) => {
-      setTxError(String(err));
+      setTxError(humanError(err));
       setQso(null);
     });
   };
@@ -326,8 +327,12 @@ export function App() {
     : clock.ok === null ? t("clock.unknown")
     : clock.ok ? t("clock.ok")
     : t((clock.offsetS ?? 0) > 0 ? "clock.behind" : "clock.ahead", { s: Math.abs(clock.offsetS ?? 0).toFixed(1) });
-  const audioText = lost ? t("audio.lost") : level === null ? t("audio.waiting") : t("audio.ok");
-  const radioText = radio?.kind === "lost" ? t("radio.lostWhy", { why: radio.reason }) : tuned ? t("radio.mode", { mode: tuned.mode }) : t("radio.noCat");
+  // a level off the good zone for ~10 s (not a passing burst) lights the audio dot amber
+  const avgLevel = levels.length >= LEVEL_AVG_N ? levels.reduce((a, b) => a + b, 0) / levels.length : null;
+  const levelOff = avgLevel === null ? null : avgLevel < LEVEL_LOW ? "audio.low" : avgLevel > LEVEL_HIGH ? "audio.high" : null;
+  const audioText = lost ? t("audio.lost") : level === null ? t("audio.waiting")
+    : levelOff ? t(levelOff, { db: Math.round(avgLevel!), lo: LEVEL_LOW, hi: LEVEL_HIGH }) : t("audio.ok");
+  const radioText = radio?.kind === "lost" ? knownError(radio.reason) ?? t("radio.lostWhy", { why: radio.reason }) : tuned ? t("radio.mode", { mode: tuned.mode }) : t("radio.noCat");
   const firstRun = !!settings && (!settings.callsign || !usable(settings));
 
   return (
@@ -389,7 +394,7 @@ export function App() {
         status={
           <div className="status">
             <Dot state={!clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok"} text={clockText} />
-            <Dot state={lost ? "bad" : level === null ? "wait" : "ok"} text={audioText} />
+            <Dot state={lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok"} text={audioText} />
             {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
             {pskOn && <Dot state={psk ? "ok" : "wait"} text={pskText(psk, settings!)} />}
           </div>
@@ -402,7 +407,7 @@ export function App() {
           onCancel={() => {
             setEditing(null);
             // "Test" may have connected another radio: go back to the one in use
-            if (active?.rig.model) api.rigConnect(active.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
+            if (active?.rig.model) api.rigConnect(active.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
             else api.rigConnect(NO_RIG).catch(() => {});
           }}
           onSave={async (s, p) => {

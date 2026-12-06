@@ -8,6 +8,8 @@ import { PALETTES } from "./waterfall-math";
 import { hideTip, showText } from "./Tip";
 import { indexLog, workedState, workedTip, type WorkedScope } from "./worked";
 import { countryName } from "./country";
+import { humanError } from "./errors";
+import { fromWsjtx, type WsjtxFound } from "./wsjtx";
 
 /** Interface preferences, kept in the browser storage. */
 export interface Prefs {
@@ -66,10 +68,14 @@ export function SettingsScreen({ psk, initial, prefs: initialPrefs, tab: startTa
   const [inputs, setInputs] = useState<api.Input[] | null>(null);
   const [outputs, setOutputs] = useState<api.Input[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [wsjtx, setWsjtx] = useState<WsjtxFound | null>(null);
+  /** The WSJT-X offer: shown, used (copied), or put aside. */
+  const [offer, setOffer] = useState<"open" | "used" | "closed">("open");
 
   useEffect(() => {
-    api.listInputs().then(setInputs).catch((e) => setError(String(e)));
-    api.listOutputs().then(setOutputs).catch((e) => setError(String(e)));
+    api.listInputs().then(setInputs).catch((e) => setError(humanError(e)));
+    api.listOutputs().then(setOutputs).catch((e) => setError(humanError(e)));
+    api.findWsjtx().then((w) => setWsjtx(w && (w.callsign || w.rigModel) ? w : null)).catch(() => {});
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && onCancel();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
@@ -121,7 +127,7 @@ export function SettingsScreen({ psk, initial, prefs: initialPrefs, tab: startTa
     try {
       await onSave({ ...s, callsign: call.toUpperCase(), grid: s.grid.trim().toUpperCase() }, prefs);
     } catch (err) {
-      setError(String(err));
+      setError(humanError(err));
     }
   };
 
@@ -141,6 +147,22 @@ export function SettingsScreen({ psk, initial, prefs: initialPrefs, tab: startTa
         <div className="content">
           {tab === "station" && (
             <section>
+              {wsjtx && (firstRun ? offer !== "closed" : true) && (
+                <div className="wsjtx-offer">
+                  {offer === "used" ? <span>{t("set.wsjtx.used")}</span> : (
+                    <>
+                      <div>
+                        <b>{firstRun ? t("set.wsjtx.found") : t("set.wsjtx.copyTitle")}</b>
+                        <small className="mono">{[wsjtx.callsign, wsjtx.grid, wsjtx.rig && (wsjtx.port ? t("set.wsjtx.on", { rig: wsjtx.rig, port: wsjtx.port }) : wsjtx.rig)].filter(Boolean).join(" · ")}</small>
+                      </div>
+                      <div className="acts">
+                        {firstRun && <button type="button" className="btn plain" onClick={() => setOffer("closed")}>{t("set.wsjtx.no")}</button>}
+                        <button type="button" className="btn go" onClick={() => { setS(fromWsjtx(s, wsjtx, inputs ?? [], outputs ?? [])); setOffer("used"); }}>{firstRun ? t("set.wsjtx.use") : t("set.wsjtx.copy")}</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
               <label>{t("set.call")}<input className="mono" value={s.callsign} onChange={(e) => setS({ ...s, callsign: e.target.value })} placeholder="PY2ABC" required autoFocus /><small>{t("set.callHint")}</small></label>
               <label>{t("set.grid")}<input className="mono" value={s.grid} onChange={(e) => setS({ ...s, grid: e.target.value })} placeholder="GG66" pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?" title={t("set.gridHint")} /><small>{t("set.gridHint")}</small></label>
             </section>

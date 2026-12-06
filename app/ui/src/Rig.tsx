@@ -3,6 +3,7 @@ import * as api from "./api";
 import { formatHz } from "./bands";
 import { t } from "./i18n";
 import { Select, type Opt } from "./Menu";
+import { humanError } from "./errors";
 
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 export const NO_RIG: api.RigSettings = { model: 0, port: "", baud: 19200, ptt: "vox" };
@@ -14,7 +15,7 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [testing, setTesting] = useState(false);
   useEffect(() => {
-    api.rigModels().then(setModels).catch((e) => { setModels([]); setTest({ ok: false, text: String(e) }); });
+    api.rigModels().then(setModels).catch((e) => { setModels([]); setTest({ ok: false, text: humanError(e) }); });
     api.rigPorts().then(setPorts).catch(() => {});
   }, []);
   const makers = useMemo(() => {
@@ -44,7 +45,7 @@ export function RigFields({ value, onChange }: { value: api.RigSettings; onChang
       const r = await api.rigConnect(value);
       setTest(r?.kind === "state" ? { ok: true, text: t("cat.answered", { freq: formatHz(r.freqHz), mode: r.mode }) } : null);
     } catch (e) {
-      setTest({ ok: false, text: String(e) });
+      setTest({ ok: false, text: humanError(e) });
     } finally {
       setTesting(false);
     }
