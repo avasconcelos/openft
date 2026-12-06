@@ -8,6 +8,7 @@ mod session;
 mod settings;
 mod share;
 mod tx;
+mod wsjtx_import;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -153,7 +154,7 @@ fn with_tx<T>(state: &State<AppState>, f: impl FnOnce(&Transmitter) -> T) -> Res
     let slot = state.transmitter.lock().map_err(|e| e.to_string())?;
     slot.as_ref()
         .map(f)
-        .ok_or_else(|| "A saída de áudio para o rádio não está aberta".to_string())
+        .ok_or_else(|| "the audio output to the radio is not open".to_string())
 }
 
 /// User action: start transmitting `message` in the chosen period.
@@ -264,6 +265,17 @@ struct ModelOut {
 }
 
 /// Radio models Hamlib knows.
+/// WSJT-X's settings and log on this computer, to take over from it.
+#[tauri::command]
+async fn find_wsjtx(app: AppHandle) -> Option<wsjtx_import::Found> {
+    let p = app.path();
+    wsjtx_import::find(
+        &p.config_dir().ok()?,
+        &p.local_data_dir().ok()?,
+        &p.home_dir().ok()?,
+    )
+}
+
 #[tauri::command]
 fn rig_models() -> Result<Vec<ModelOut>, String> {
     let list = openft_rig::models().map_err(|e| e.to_string())?;
@@ -329,7 +341,7 @@ fn rig_connect(
 #[tauri::command]
 fn rig_set_freq(state: State<AppState>, hz: u64) -> Result<(), String> {
     let slot = state.rig.lock().map_err(|e| e.to_string())?;
-    let conn = slot.as_ref().ok_or("O rádio não está conectado")?;
+    let conn = slot.as_ref().ok_or("the radio is not connected")?;
     conn.set_frequency(hz).map_err(|e| e.to_string())
 }
 
@@ -386,12 +398,14 @@ fn get_log(app: AppHandle) -> Result<Vec<log::Contact>, String> {
     log::read(&log_path(&app)?).map_err(|e| e.to_string())
 }
 
-/// Replaces the whole log (after an edit or delete); returns it as saved.
+/// Edits or deletes contacts: only the changed ones are sent; returns those added.
 #[tauri::command]
-fn save_log(app: AppHandle, contacts: Vec<log::Contact>) -> Result<Vec<log::Contact>, String> {
-    let contacts: Vec<_> = contacts.into_iter().map(log::with_country).collect();
-    log::write_all(&log_path(&app)?, &contacts).map_err(|e| e.to_string())?;
-    Ok(contacts)
+fn change_log(
+    app: AppHandle,
+    remove: Vec<log::Contact>,
+    add: Vec<log::Contact>,
+) -> Result<Vec<log::Contact>, String> {
+    log::change(&log_path(&app)?, &remove, add).map_err(|e| e.to_string())
 }
 
 /// Adds the contacts of the ADIF file at `path` that are not logged yet.
@@ -425,7 +439,7 @@ fn export_log(app: AppHandle, path: PathBuf) -> Result<usize, String> {
     let from = log_path(&app)?;
     let n = log::read(&from).map_err(|e| e.to_string())?.len();
     if n == 0 {
-        return Err("Ainda não há contatos no log".into());
+        return Err("no contacts in the log yet".into());
     }
     std::fs::copy(&from, &path).map_err(|e| e.to_string())?;
     Ok(n)
@@ -530,7 +544,8 @@ fn main() {
             log_contact,
             get_log,
             export_log,
-            save_log,
+            change_log,
+            find_wsjtx,
             import_log,
             export_contacts,
             clear_log,

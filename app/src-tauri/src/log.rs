@@ -1,5 +1,6 @@
 //! Contact log, kept as an ADIF file: the format every logger imports.
 
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
@@ -257,6 +258,31 @@ pub fn write_all(path: &Path, contacts: &[Contact]) -> std::io::Result<()> {
         std::fs::copy(path, path.with_extension("adi.bak"))?;
     }
     std::fs::rename(tmp, path)
+}
+
+/// Takes `remove` out of the log and puts `add` in, rewriting the file once.
+/// Only the changed contacts travel, so a 30k-contact log stays quick to
+/// edit. Returns the added contacts with their country filled in.
+pub fn change(path: &Path, remove: &[Contact], add: Vec<Contact>) -> std::io::Result<Vec<Contact>> {
+    let mut log = read(path)?;
+    let mut gone: HashMap<_, usize> = HashMap::new();
+    for c in remove {
+        *gone.entry(key(c)).or_default() += 1;
+    }
+    if !gone.is_empty() {
+        log.retain(|c| match gone.get_mut(&key(c)) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        });
+    }
+    let add: Vec<Contact> = add.into_iter().map(with_country).collect();
+    log.extend(add.iter().cloned());
+    log.sort_by_key(|c| c.start_ms);
+    write_all(path, &log)?;
+    Ok(add)
 }
 
 /// Same contact: same call, band and mode, started in the same minute.
@@ -542,5 +568,36 @@ mod tests {
             date_time(log[0].start_ms),
             ("20261205".into(), "180300".into())
         );
+    }
+
+    #[test]
+    fn change_removes_and_adds_only_what_changed() {
+        let dir = std::env::temp_dir().join(format!("openft-change-{}", std::process::id()));
+        let path = dir.join("log.adi");
+        let _ = std::fs::remove_file(&path);
+        let mut a = contact();
+        a.start_ms = 1_000_000_000_000;
+        let mut b = contact();
+        b.call = "JA1XYZ".into();
+        b.start_ms = 1_000_000_600_000;
+        write_all(&path, &[a.clone(), b.clone()]).unwrap();
+        // edit: the old one out, the new one in, country filled
+        let mut edited = a.clone();
+        edited.call = "dl5zz".into();
+        edited.country = None;
+        let added = change(&path, &[a.clone()], vec![edited]).unwrap();
+        assert_eq!(added[0].call, "DL5ZZ");
+        assert!(added[0].country.is_some());
+        let log = read(&path).unwrap();
+        assert_eq!(
+            log.iter().map(|c| c.call.as_str()).collect::<Vec<_>>(),
+            ["DL5ZZ", "JA1XYZ"]
+        );
+        // delete, then undo by adding it back
+        change(&path, &[b.clone()], vec![]).unwrap();
+        assert_eq!(read(&path).unwrap().len(), 1);
+        change(&path, &[], vec![b]).unwrap();
+        assert_eq!(read(&path).unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
