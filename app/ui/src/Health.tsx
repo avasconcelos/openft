@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "./i18n";
-import { newlyBad, worst, type Status } from "./health";
+import { newlyBad, worst, type Status } from "./health-state";
 
 /**
  * One status light for the whole station: its color is the worst of all.

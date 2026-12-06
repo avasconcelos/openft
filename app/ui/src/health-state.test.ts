@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newlyBad, worst, type Status } from "./health";
+import { newlyBad, worst, type Status } from "./health-state";
 
 const s = (id: string, state: Status["state"]): Status => ({ id, state, text: id });
 

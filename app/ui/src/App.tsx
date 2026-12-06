@@ -8,7 +8,7 @@ import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type S
 import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
 import { Health } from "./Health";
-import type { Status } from "./health";
+import type { Status } from "./health-state";
 import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";

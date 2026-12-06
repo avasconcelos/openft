@@ -6,7 +6,7 @@ import { t } from "./i18n";
 import { NO_RIG } from "./Rig";
 import { Choices, type Choice } from "./Choices";
 import { checkRows, type Row } from "./TxCheck";
-import { radioFrom, testVerdict, type Draft, type Step, type StopWhy } from "./wizard";
+import { radioFrom, testVerdict, type Draft, type Step, type StopWhy } from "./wizard-steps";
 
 type Phase = "checking" | "ready" | "onAir" | "ask" | "ok" | "fail";
 /** Why the test failed: the radio's meters, the person's answer, or the stop not confirmed. */

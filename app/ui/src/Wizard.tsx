@@ -8,7 +8,7 @@ import { t } from "./i18n";
 import { copyText, ReportBox } from "./Report";
 import { Select, type Opt } from "./Menu";
 import { TxTest } from "./TxTest";
-import { KITS, kitFor, levelWord, radioFrom, stepsFor, type Draft, type Step } from "./wizard";
+import { KITS, kitFor, levelWord, radioFrom, stepsFor, type Draft, type Step } from "./wizard-steps";
 
 const COMMON_BAUDS = [115200, 38400, 19200, 9600, 4800];
 const bauds = (first: number) => [...new Set([first, ...COMMON_BAUDS])];

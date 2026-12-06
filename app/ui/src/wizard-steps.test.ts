@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kitFor, levelWord, radioFrom, stepsFor, testVerdict, type Draft } from "./wizard";
+import { kitFor, levelWord, radioFrom, stepsFor, testVerdict, type Draft } from "./wizard-steps";
 
 const draft: Draft = { model: 3073, modelName: "IC-7300", port: "/dev/x", baud: 115200, input: "in", output: "out", ptt: "cat", name: " IC-7300 do Pai " };
 
