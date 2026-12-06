@@ -240,7 +240,7 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
                       {c === deleting ? (
                         <>{t("lv.deleteAsk")} <button className="danger" onClick={() => remove(c)}>{t("lv.yes")}</button><button onClick={() => setDeleting(null)}>{t("lv.no")}</button></>
                       ) : (
-                        <><button onClick={() => { setDeleting(null); setEditing(c); }}>{t("lv.edit")}</button><button onClick={() => { setEditing(null); setDeleting(c); }}>{t("lv.delete")}</button></>
+                        <><button className="icon" data-tip={t("lv.edit")} aria-label={t("lv.edit")} onClick={() => { setDeleting(null); setEditing(c); }}><EditIcon /></button><button className="icon" data-tip={t("lv.delete")} aria-label={t("lv.delete")} onClick={() => { setEditing(null); setDeleting(c); }}><TrashIcon /></button></>
                       )}
                     </td>
                   </tr>
@@ -331,3 +331,14 @@ function EditRow({ contact, onSave, onCancel }: { contact: api.Contact; onSave: 
     </tr>
   );
 }
+
+const EditIcon = () => (
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z" /><path d="M13.5 6.5l4 4" />
+  </svg>
+);
+const TrashIcon = () => (
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M4 7h16" /><path d="M9 7V4.5h6V7" /><path d="M6 7l1 13h10l1-13" /><path d="M10 11v5M14 11v5" />
+  </svg>
+);
