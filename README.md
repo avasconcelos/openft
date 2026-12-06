@@ -1,14 +1,102 @@
 # openft
-A modern, UX-focused open-source client for FT8/FT4 amateur radio digital modes. Built as a tech study to rethink weak-signal operating interfaces.
 
-## Build
+A modern, easy FT8/FT4 client for amateur radio. openft aims to make weak-signal operating friendly: readable decodes, a guided contact flow, and setup in plain words, without giving up what experienced operators need.
 
-Requirements: a stable [Rust](https://www.rust-lang.org/tools/install) toolchain and a C compiler. On Windows use `clang-cl` (set `CC=clang-cl`): MSVC's `cl.exe` cannot build ft8_lib.
+<!-- Screenshot: add assets/screenshot.png and uncomment the line below. -->
+<!-- ![openft: waterfall, decodes and the contact in progress](assets/screenshot.png) -->
+
+> **Status:** early development. There are no installers yet; you build it from source. It is used on the air with a Xiegu G90 and a Yaesu FT-897D.
+
+## What it does
+
+- **FT8 and FT4:** it receives, decodes and transmits in both modes, with a waterfall you can tune (speed, contrast, brightness, span).
+- **Readable decodes:**
+  - each station shows its country and flag;
+  - whoever called you, who is calling CQ and new countries stand out;
+  - stations you already worked are marked, per band or on any band.
+- **Guided contacts:** click a station to call it, and openft sends each message of the exchange in turn. A Stop button is always on screen, and a watchdog stops transmitting after 6 minutes without input.
+- **Radio control:** CAT through [Hamlib](https://hamlib.github.io/) (`rigctld`), and PTT by VOX/audio (e.g. SignaLink) or by CAT. You can keep several radio profiles and switch between them in one click.
+- **Clock check:** openft compares your clock with an NTP server and warns before a bad clock spoils your transmissions.
+- **Log:**
+  - contacts are kept in ADIF, so you can edit, filter, import and export them;
+  - you can import your settings and log from WSJT-X.
+- **Works with other programs:** openft speaks the WSJT-X UDP protocol to GridTracker, CQRLOG, JTAlert and loggers, each on its own port, so they no longer fight over 2237.
+- **PSK Reporter:** openft reports the stations you hear, so you can see where the band is open.
+- **Interface:** in Portuguese, English and Spanish, with several themes.
+
+## Building
+
+You need:
+- a stable [Rust](https://www.rust-lang.org/tools/install) toolchain and a C compiler (it builds ft8_lib);
+- [Node.js](https://nodejs.org/) 20 or newer;
+- Hamlib's `rigctld`, for radio control (optional: without it openft works with VOX only).
+
+On Debian or Ubuntu:
+
+```sh
+sudo apt install build-essential libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev \
+  librsvg2-dev libxdo-dev libasound2-dev libpulse-dev libhamlib-utils
+```
+
+On Windows use `clang-cl` (set `CC=clang-cl`): MSVC's `cl.exe` cannot build ft8_lib. For other systems, see [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 git clone --recursive https://github.com/avasconcelos/openft.git
 cd openft
-cargo test
+cargo test                      # the Rust side
+cd app/ui && npm install && npm test
+cd ../src-tauri && ../ui/node_modules/.bin/tauri dev   # runs the app
 ```
 
 If you cloned without `--recursive`, run `git submodule update --init`.
+
+There is also a command-line tool for development. `openft-cli decode` decodes WAV recordings, `openft-cli encode` writes a transmission to a WAV, and `openft-cli devices` lists audio inputs:
+
+```sh
+cargo run -p openft-cli -- --help
+```
+
+> **Careful when testing:** with VOX, any sound sent to the radio's audio output puts it on the air. Test transmissions into a dummy load, or with the radio's output disconnected.
+
+## Thanks
+
+openft stands on the work of many people. Thank you.
+
+**The modes and the protocols**
+- **FT8 and FT4:** designed by Joe Taylor K1JT, Steve Franke K9AN and Bill Somerville G4WJS, with the [WSJT-X](https://wsjt.sourceforge.io/) team. Their paper ["The FT4 and FT8 Communication Protocols"](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf) (QEX, 2020) describes them. openft copies no WSJT-X code.
+- **The WSJT-X UDP protocol:** documented in WSJT-X's `NetworkMessage.hpp`. openft uses it to talk to other programs.
+- **[PSK Reporter](https://pskreporter.info/):** by Philip Gladstone N1DQ.
+
+**Code and data shipped with openft**
+- [ft8_lib](https://github.com/kgoba/ft8_lib), by Kārlis Goba YL3JG: openft's FT8/FT4 decoder and encoder. MIT, see [vendor/ft8_lib/LICENSE](vendor/ft8_lib/LICENSE).
+- [Country files (cty.dat)](https://www.country-files.com/), by Jim Reisert AD1C: maps a callsign to its country. MIT-style, see [crates/openft-core/data/CTY-LICENSE.txt](crates/openft-core/data/CTY-LICENSE.txt).
+- [flag-icons](https://github.com/lipis/flag-icons), by Panayiotis Lipiridis: the flags. MIT.
+- [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/), by the Braille Institute, and [JetBrains Mono](https://www.jetbrains.com/lp/mono/): the fonts. SIL Open Font License 1.1, via [Fontsource](https://fontsource.org/).
+
+**Programs openft runs but does not include**
+- [Hamlib](https://hamlib.github.io/) (`rigctld`): radio control. LGPL/GPL. It runs as a separate program and is not linked into openft.
+
+**Libraries**
+- App and interface:
+  - [Tauri](https://tauri.app/) (MIT/Apache-2.0)
+  - [React](https://react.dev/) (MIT)
+  - [Vite](https://vite.dev/) and [Vitest](https://vitest.dev/) (MIT)
+  - [TypeScript](https://www.typescriptlang.org/) (Apache-2.0)
+- Audio:
+  - [cpal](https://github.com/RustAudio/cpal) (Apache-2.0)
+  - [RealFFT](https://github.com/HEnquist/realfft) (MIT)
+  - [hound](https://github.com/ruuda/hound) (Apache-2.0)
+- Serial ports: [serialport-rs](https://github.com/serialport/serialport-rs) (MPL-2.0)
+- Rust basics, all MIT/Apache-2.0:
+  - [serde](https://serde.rs/)
+  - [clap](https://github.com/clap-rs/clap)
+  - [thiserror](https://github.com/dtolnay/thiserror)
+  - [ctrlc](https://github.com/Detegr/rust-ctrlc)
+  - [cc](https://github.com/rust-lang/cc-rs)
+  - [tempfile](https://github.com/Stebalien/tempfile)
+
+## License
+
+openft is released under the [MIT License](LICENSE). The parts listed above keep their own licenses.
+
+73!
