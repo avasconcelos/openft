@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 /// Sound-server device name -> USB socket key ([`openft_core::usb::UsbPort::key`]).
 /// Devices not on USB are left out.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_list(text: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let mut name: Option<&str> = None;

@@ -116,11 +116,12 @@ pub fn ports() -> Vec<Port> {
 
 #[cfg(test)]
 mod tests {
-    use super::{links_in, pretty};
+    use super::pretty;
 
     #[cfg(unix)]
     #[test]
     fn any_udev_link_to_a_serial_port_is_found_whatever_its_name() {
+        use super::links_in;
         let d = std::env::temp_dir().join(format!("openft-links-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

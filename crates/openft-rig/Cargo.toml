@@ -7,8 +7,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-openft-core.workspace = true
 thiserror.workspace = true
+
+# the USB socket of a port is only read on Linux
+[target.'cfg(target_os = "linux")'.dependencies]
+openft-core.workspace = true
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 serialport = { version = "4", default-features = false }
