@@ -262,18 +262,7 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .radio .freq { font-size:15px; font-weight:600; letter-spacing:.02em; }
 .radio.bad .freq { color:var(--me); font-size:13px; font-weight:400; }
 
-/* status lights */
-.status { align-items:center; gap:10px; }
-.dot { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
-.dot i { width:8px; height:8px; border-radius:50%; background:var(--muted); }
-.dot.ok i { background:var(--cq); }
-.dot.warn i { background:var(--new); }
-.dot.warn { color:var(--new); }
-.dot.bad i { background:var(--me); box-shadow:0 0 0 3px color-mix(in srgb, var(--me) 25%, transparent); }
-.dot.bad { color:var(--me); }
-.dot.wait i { animation:blink 1.2s ease-in-out infinite; }
 @keyframes blink { 50% { opacity:.3; } }
-@media (prefers-reduced-motion: reduce) { .dot.wait i { animation:none; } }
 .radiopick { font-weight:600; }
 
 /* settings screen */
@@ -313,17 +302,27 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 /* top bar: radio and band in the middle */
 .bar { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); }
 .bar .side { display:flex; align-items:center; gap:16px; min-width:0; }
-.bar .side.end { justify-content:flex-end; }
+.bar .side.end { justify-content:flex-end; gap:12px; }
 .bar .radio { justify-self:center; }
 
-/* status lights in the bottom bar, with a menu-style tooltip */
-.txbar .acts { display:flex; align-items:center; justify-content:flex-end; gap:16px; }
-.dot { position:relative; cursor:default; outline:none; }
-.dot .pop { position:absolute; bottom:calc(100% + 10px); right:-8px; white-space:nowrap; padding:7px 11px; background:var(--raised); color:var(--text); border:1px solid var(--line); border-radius:9px; box-shadow:0 10px 30px rgba(0,0,0,.35); font-size:13px; opacity:0; transform:translateY(4px); pointer-events:none; transition:opacity .12s, transform .12s; z-index:15; }
-.dot:hover .pop, .dot:focus-visible .pop { opacity:1; transform:none; }
-.dot .pop { white-space:normal; width:max-content; max-width:360px; }
-.dot:focus-visible i { outline:2px solid var(--accent); outline-offset:2px; }
-@media (prefers-reduced-motion: reduce) { .dot .pop { transition:none; } }
+/* the one status light in the top bar; its list opens on hover, focus, or by itself on a failure */
+.health { position:relative; display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%; cursor:default; outline:none; }
+.health i { width:10px; height:10px; border-radius:50%; background:var(--muted); }
+.health.ok i { background:var(--cq); }
+.health.warn i { background:var(--new); }
+.health.bad i { background:var(--me); box-shadow:0 0 0 4px color-mix(in srgb, var(--me) 25%, transparent); }
+.health.wait i { animation:blink 1.2s ease-in-out infinite; }
+.health:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.health .pop { position:absolute; top:calc(100% + 10px); right:-8px; margin:0; padding:8px 12px; list-style:none; display:grid; gap:6px; width:max-content; max-width:360px; background:var(--raised); color:var(--text); border:1px solid var(--line); border-radius:9px; box-shadow:0 10px 30px rgba(0,0,0,.35); font-size:13px; opacity:0; transform:translateY(-4px); pointer-events:none; transition:opacity .12s, transform .12s; z-index:30; }
+.health:hover .pop, .health:focus-visible .pop, .health.open .pop { opacity:1; transform:none; }
+.health .pop li { display:flex; align-items:center; gap:8px; }
+.health .pop li i { flex:none; width:8px; height:8px; box-shadow:none; animation:none; }
+.health .pop li.ok i { background:var(--cq); }
+.health .pop li.wait i { background:var(--muted); }
+.health .pop li.warn { color:var(--new); } .health .pop li.warn i { background:var(--new); }
+.health .pop li.bad { color:var(--me); } .health .pop li.bad i { background:var(--me); }
+.burger { font-size:15px; line-height:1; color:var(--muted); }
+@media (prefers-reduced-motion: reduce) { .health .pop { transition:none; } .health.wait i { animation:none; } }
 
 /* pickers in the top bar (radio, band) and menu alignment */
 .pick { display:inline-flex; align-items:center; gap:8px; background:var(--raised); border:1px solid var(--line); border-radius:8px; padding:4px 10px; color:var(--text); font:600 14px "Atkinson Hyperlegible", sans-serif; cursor:pointer; }

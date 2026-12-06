@@ -7,6 +7,8 @@ import { parse } from "./message";
 import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
+import { Health } from "./Health";
+import type { Status } from "./health";
 import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
@@ -371,7 +373,7 @@ export function App() {
     : clock.ok === null ? t("clock.unknown")
     : clock.ok ? t("clock.ok")
     : t((clock.offsetS ?? 0) > 0 ? "clock.behind" : "clock.ahead", { s: Math.abs(clock.offsetS ?? 0).toFixed(1) });
-  // a level off the good zone for ~10 s (not a passing burst) lights the audio dot amber
+  // a level off the good zone for ~10 s (not a passing burst) turns the audio light amber
   const avgLevel = levels.length >= LEVEL_AVG_N ? levels.reduce((a, b) => a + b, 0) / levels.length : null;
   const levelOff = avgLevel === null ? null : avgLevel < LEVEL_LOW ? "audio.low" : avgLevel > LEVEL_HIGH ? "audio.high" : null;
   const audioText = lost ? t("audio.lost") : level === null ? t("audio.waiting")
@@ -401,7 +403,14 @@ export function App() {
             items={bandsFor(mode).map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand])} />
         </div>
         <div className="side end">
-        <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
+        <Health items={[
+          { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
+          { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", text: audioText },
+          ...(active?.rig.model ? [{ id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
+          ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
+          ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
+        ]} />
+        <Menu className="pick" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
         </div>
       </header>
       <UpdateBar busy={!!onAir || !!qso} halt={stopTx} />
@@ -440,16 +449,7 @@ export function App() {
           tuneLeft={tuneUntil !== null ? Math.max(0, Math.ceil((tuneUntil - clockNow) / 1000)) : null} />
       )}
       <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone}
-        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx}
-        status={
-          <div className="status">
-            <Dot state={!clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok"} text={clockText} />
-            <Dot state={lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok"} text={audioText} />
-            {active?.rig.model ? <Dot state={radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait"} text={radioText} /> : null}
-            {pskOn && <Dot state={psk ? "ok" : "wait"} text={pskText(psk, settings!)} />}
-            {om && <Dot state={om.state} text={om.text} />}
-          </div>
-        } />
+        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} />
 
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
@@ -471,16 +471,6 @@ export function App() {
           }} />
       )}
     </>
-  );
-}
-
-/** A status light; its text (even an error) shows only on hover, so the bar stays clean. */
-function Dot({ state, text }: { state: "ok" | "wait" | "warn" | "bad"; text: string }) {
-  return (
-    <span className={`dot ${state}`} role="status" aria-label={text} tabIndex={0}>
-      <i />
-      <span className="pop" aria-hidden>{text}</span>
-    </span>
   );
 }
 

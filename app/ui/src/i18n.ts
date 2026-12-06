@@ -86,6 +86,7 @@ const pt = {
   "radio.unnamed": "Rádio {n}",
 
   "menu": "Menu",
+  "health.ok": "Tudo certo",
   "menu.log": "Log de contatos",
   "menu.settings": "Configurações",
 
@@ -531,6 +532,7 @@ const en: Record<Key, string> = {
   "radio.manage": "Manage radios…",
   "radio.unnamed": "Radio {n}",
   "menu": "Menu",
+  "health.ok": "All good",
   "menu.log": "Contact log",
   "menu.settings": "Settings",
   "tune.rx": "Rx",
@@ -963,6 +965,7 @@ const es: Record<Key, string> = {
   "radio.manage": "Administrar radios…",
   "radio.unnamed": "Radio {n}",
   "menu": "Menú",
+  "health.ok": "Todo bien",
   "menu.log": "Registro de contactos",
   "menu.settings": "Configuración",
   "tune.rx": "Rx",
