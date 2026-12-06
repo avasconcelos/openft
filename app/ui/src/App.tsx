@@ -353,7 +353,7 @@ export function App() {
         </div>
       </header>
 
-      <Waterfall slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
+      <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
         <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} />

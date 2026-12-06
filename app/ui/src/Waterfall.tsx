@@ -3,12 +3,33 @@ import { useEffect, useRef, useState } from "react";
 import type { Row } from "./history";
 import { hideTip, showText } from "./Tip";
 import type { WorkedState } from "./worked";
-import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall-math";
+import { blur, freqAt, level, median, palette, PALETTES, resample, smooth, SPANS, xOf, type Span } from "./waterfall-math";
 
-/** dB above the line's noise floor that maps to the strongest colour. */
-const RANGE_DB = 25;
+/** Fine tuning of the picture, kept between runs (advanced mode). */
+interface Tune {
+  /** Rows drawn per spectrum line: slow merges two lines into one row, fast draws two rows. */
+  speed: "slow" | "normal" | "fast";
+  /** dB above the noise floor that reach the strongest colour. */
+  contrast: number;
+  /** dB added to every value: lifts or lowers the noise floor. */
+  brightness: number;
+  /** Index in SPANS. */
+  span: number;
+}
+const TUNE: Tune = { speed: "normal", contrast: 18, brightness: 0, span: 0 };
+const loadTune = (): Tune => {
+  try {
+    return { ...TUNE, ...JSON.parse(localStorage.getItem("openft-wf-tune") ?? "{}") };
+  } catch {
+    return TUNE;
+  }
+};
+/** How much of the last line each new one keeps: steadier noise, same signals. */
+const KEEP = 0.6;
 
 interface Props {
+  /** Shows the fine-tuning controls. */
+  advanced: boolean;
   /** Slot length, s (15 FT8, 7.5 FT4). */
   slotS: number;
   /** Latest spectrum line is pushed here by the parent. */
@@ -25,10 +46,24 @@ interface Props {
   onMarker: (call: string) => void;
 }
 
-export function Waterfall({ slotS, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker }: Props) {
+export function Waterfall({ advanced, slotS, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(1000);
   const [left, setLeft] = useState(slotS);
+  const [tune, setTune] = useState(loadTune);
+  const [tuning, setTuning] = useState(false);
+  const tuneRef = useRef(tune);
+  tuneRef.current = tune;
+  const span: Span = SPANS[tune.span] ?? SPANS[0];
+  const change = (patch: Partial<Tune>) => {
+    const next = { ...tune, ...patch };
+    setTune(next);
+    if (patch === TUNE) localStorage.removeItem("openft-wf-tune");
+    else localStorage.setItem("openft-wf-tune", JSON.stringify(next));
+  };
+  const repaint = useRef<() => void>(undefined);
+  // new contrast or brightness recolours the whole picture at once, not only the lines to come
+  useEffect(() => repaint.current?.(), [tune.contrast, tune.brightness]);
 
   useEffect(() => {
     const cv = canvas.current!;
@@ -42,29 +77,74 @@ export function Waterfall({ slotS, subscribe, theme, colors, rxHz, txHz, markers
       cv.width = Math.round(cv.clientWidth * dpr);
       cv.height = Math.round(cv.clientHeight * dpr);
       setWidth(cv.clientWidth);
+      history.length = 0;
       ctx.fillStyle = `rgb(${pal[0].join(",")})`;
       ctx.fillRect(0, 0, cv.width, cv.height);
     };
+    /** Lines on screen, newest first, kept to recolour them when the tuning changes. */
+    const history: { v: Float32Array; floor: number; rows: number }[] = [];
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(cv);
-    const unsubscribe = subscribe((binHz, bins) => {
-      const w = cv.width;
-      ctx.drawImage(cv, 0, 0, w, cv.height - 1, 0, 1, w, cv.height - 1);
-      const floor = [...bins].sort((a, b) => a - b)[Math.floor(bins.length / 2)];
-      const line = ctx.createImageData(w, 1);
-      for (let x = 0; x < w; x++) {
-        const v = bins[Math.min(bins.length - 1, Math.round(freqAt(x, w) / binHz))] - floor;
-        const c = pal[Math.max(0, Math.min(255, Math.round((v / RANGE_DB) * 255)))];
-        line.data.set([c[0], c[1], c[2], 255], x * 4);
+    let last: Float32Array | null = null;
+    let floor: number | null = null;
+    let pending: Float32Array | null = null;
+    /** Paints `lines`, newest at the top, into `img`. */
+    const paint = (img: ImageData, lines: typeof history) => {
+      const { contrast, brightness } = tuneRef.current;
+      const w = img.width;
+      let y = 0;
+      for (const { v, floor: fl, rows } of lines) {
+        for (let x = 0; x < w; x++) {
+          const c = pal[level(v[x], fl, contrast, brightness)];
+          for (let r = 0; r < rows && y + r < img.height; r++) {
+            const i = ((y + r) * w + x) * 4;
+            img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = 255;
+          }
+        }
+        y += rows;
+        if (y >= img.height) break;
       }
+    };
+    const row = (v: Float32Array, rows: number) => {
+      const w = cv.width;
+      const entry = { v, floor: floor ?? 0, rows };
+      history.unshift(entry);
+      let total = 0;
+      const keepN = history.findIndex((h) => (total += h.rows) >= cv.height);
+      if (keepN >= 0) history.length = keepN + 1;
+      ctx.drawImage(cv, 0, 0, w, cv.height - rows, 0, rows, w, cv.height - rows);
+      const line = ctx.createImageData(w, rows);
+      paint(line, [entry]);
       ctx.putImageData(line, 0, 0);
+    };
+    repaint.current = () => {
+      if (!history.length) return;
+      const img = ctx.getImageData(0, 0, cv.width, cv.height);
+      paint(img, history);
+      ctx.putImageData(img, 0, 0);
+    };
+    const unsubscribe = subscribe((binHz, bins) => {
+      const t = tuneRef.current;
+      const px = smooth(last, resample(blur(bins), binHz, cv.width, SPANS[t.span] ?? SPANS[0]), KEEP);
+      last = px;
+      // a steady floor: no light and dark stripes from line to line
+      const f = median(px);
+      floor = floor === null ? f : floor * 0.9 + f * 0.1;
+      if (t.speed === "slow") {
+        if (!pending) return void (pending = px);
+        const both = px.map((v, i) => (v + pending![i]) / 2);
+        pending = null;
+        return row(both, 1);
+      }
+      row(px, t.speed === "fast" ? 2 : 1);
     });
     return () => {
       ro.disconnect();
       unsubscribe();
+      repaint.current = undefined;
     };
-  }, [subscribe, theme, colors]);
+  }, [subscribe, theme, colors, tune.span]);
 
   useEffect(() => {
     const id = setInterval(() => setLeft(slotS - ((Date.now() / 1000) % slotS)), 250);
@@ -74,8 +154,8 @@ export function Waterfall({ slotS, subscribe, theme, colors, rxHz, txHz, markers
   const pick = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const r = e.currentTarget.getBoundingClientRect();
-    const f = Math.round(freqAt(e.clientX - r.left, r.width));
-    onPick(Math.max(F0, Math.min(F1, f)), e.shiftKey);
+    const f = Math.round(freqAt(e.clientX - r.left, r.width, span));
+    onPick(Math.max(span[0], Math.min(span[1], f)), e.shiftKey);
   };
 
   return (
@@ -84,14 +164,24 @@ export function Waterfall({ slotS, subscribe, theme, colors, rxHz, txHz, markers
       {markers.map((m) => {
         const w = worked(m);
         return (
-          <button key={m.info.call! + m.freq} className={`marker k-${m.info.kind}${w ? ` w-${w.state}` : ""}`} style={{ left: xOf(m.freq, width) }} onClick={() => onMarker(m.info.call!)}
+          <button key={m.info.call! + m.freq} className={`marker k-${m.info.kind}${w ? ` w-${w.state}` : ""}`} style={{ left: xOf(m.freq, width, span) }} onClick={() => onMarker(m.info.call!)}
             onMouseEnter={w ? (e) => showText(e, w.tip) : undefined} onMouseLeave={hideTip}>
             {m.info.call}
           </button>
         );
       })}
-      <div className="fline rx" style={{ left: xOf(rxHz, width) }} />
-      <div className="fline tx" style={{ left: xOf(txHz, width) }} />
+      <div className="fline rx" style={{ left: xOf(rxHz, width, span) }} />
+      <div className="fline tx" style={{ left: xOf(txHz, width, span) }} />
+      {advanced && (
+        <div className="wf-tune">
+          <button type="button" className="gear" aria-expanded={tuning} aria-label={t("wf.tune")} data-tip={t("wf.tune")} onClick={() => setTuning(!tuning)}>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+              <path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" />
+            </svg>
+          </button>
+          {tuning && <TunePanel tune={tune} onChange={change} onClose={() => setTuning(false)} />}
+        </div>
+      )}
       <div className="clock" title={t("wf.clock")}>
         <svg viewBox="0 0 36 36">
           <circle cx="18" cy="18" r="15" fill="none" stroke="var(--line)" strokeWidth="3" />
@@ -100,12 +190,49 @@ export function Waterfall({ slotS, subscribe, theme, colors, rxHz, txHz, markers
         <span className="t">{Math.ceil(left)}</span>
       </div>
       <div className="wf-scale mono" style={{ position: "relative", height: 16 }}>
-        {[500, 1000, 1500, 2000, 2500].map((f) => (
-          <span key={f} style={{ position: "absolute", left: xOf(f, width), transform: "translateX(-50%)" }}>
+        {ticks(span).map((f) => (
+          <span key={f} style={{ position: "absolute", left: xOf(f, width, span), transform: "translateX(-50%)" }}>
             {f}
           </span>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Scale marks inside the span: every 500 Hz, or 250 Hz when zoomed in. */
+function ticks([f0, f1]: Span): number[] {
+  const step = f1 - f0 > 1500 ? 500 : 250;
+  const out: number[] = [];
+  for (let f = Math.ceil((f0 + 1) / step) * step; f < f1; f += step) out.push(f);
+  return out;
+}
+
+function TunePanel({ tune, onChange, onClose }: { tune: Tune; onChange: (p: Partial<Tune>) => void; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (e: MouseEvent) => !box.current?.parentElement?.contains(e.target as Node) && onClose();
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), onClose());
+    window.addEventListener("mousedown", away);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc); };
+  }, [onClose]);
+  const seg = <T extends string | number>(value: T, options: [T, string][], set: (v: T) => void, label: string) => (
+    <div className="seg" role="group" aria-label={label}>
+      {options.map(([v, text]) => <button type="button" key={String(v)} aria-pressed={v === value} onClick={() => set(v)}>{text}</button>)}
+    </div>
+  );
+  return (
+    <div className="tune-panel" ref={box} role="dialog" aria-label={t("wf.tune")}>
+      <span>{t("wf.speed")}</span>
+      {seg(tune.speed, [["slow", t("wf.slow")], ["normal", t("wf.normal")], ["fast", t("wf.fast")]], (speed) => onChange({ speed }), t("wf.speed"))}
+      <span>{t("wf.contrast")}</span>
+      <div className="range"><input type="range" min={8} max={45} value={tune.contrast} onChange={(e) => onChange({ contrast: Number(e.target.value) })} aria-label={t("wf.contrast")} /><span className="mono">{tune.contrast} dB</span></div>
+      <span>{t("wf.brightness")}</span>
+      <div className="range"><input type="range" min={-10} max={15} value={tune.brightness} onChange={(e) => onChange({ brightness: Number(e.target.value) })} aria-label={t("wf.brightness")} /><span className="mono">{tune.brightness > 0 ? "+" : ""}{tune.brightness} dB</span></div>
+      <span>{t("wf.span")}</span>
+      {seg(tune.span, SPANS.map((sp, i): [number, string] => [i, `${sp[0]}–${sp[1]}`]), (span) => onChange({ span }), t("wf.span"))}
+      <button type="button" className="reset" onClick={() => onChange(TUNE)}>{t("wf.reset")}</button>
     </div>
   );
 }
