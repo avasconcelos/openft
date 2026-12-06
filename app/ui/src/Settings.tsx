@@ -25,6 +25,8 @@ export interface Prefs {
   policy: CqPolicy;
   holdTx: boolean;
   worked: WorkedScope;
+  /** RX and TX drawers open when openft starts (the default). */
+  drawersOpen: boolean;
 }
 
 export type Tab = "station" | "radios" | "operation" | "programs" | "look";
@@ -359,6 +361,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                 </div>
                 <small>{t("set.modeHint")}</small>
               </div>
+              <label className="check"><input type="checkbox" checked={prefs.drawersOpen} onChange={(e) => setPrefs({ ...prefs, drawersOpen: e.target.checked })} /> {t("set.drawersOpen")}</label>
             </section>
           )}
         </div>

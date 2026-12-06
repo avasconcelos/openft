@@ -269,6 +269,7 @@ const pt = {
   "set.colors": "Cores do waterfall",
   "set.mode": "Interface",
   "set.simple": "Simples",
+  "set.drawersOpen": "Abrir as gavetas RX e TX ao iniciar",
   "set.advanced": "Avançada",
   "set.modeHint": "A avançada mostra SNR, DT e Hz de cada estação e os campos de Rx/Tx Hz.",
 
@@ -723,6 +724,7 @@ const en: Record<Key, string> = {
   "set.colors": "Waterfall colours",
   "set.mode": "Interface",
   "set.simple": "Simple",
+  "set.drawersOpen": "Open the RX and TX drawers at start",
   "set.advanced": "Advanced",
   "set.modeHint": "Advanced shows each station's SNR, DT and Hz, and the Rx/Tx Hz fields.",
   "pal.classic": "Classic",
@@ -1172,6 +1174,7 @@ const es: Record<Key, string> = {
   "set.colors": "Colores del waterfall",
   "set.mode": "Interfaz",
   "set.simple": "Sencilla",
+  "set.drawersOpen": "Abrir los cajones RX y TX al iniciar",
   "set.advanced": "Avanzada",
   "set.modeHint": "La avanzada muestra SNR, DT y Hz de cada estación y los campos Rx/Tx Hz.",
   "pal.classic": "Clásico",

@@ -585,3 +585,11 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard .txlevel b { text-align:right; font-variant-numeric:tabular-nums; }
 .wizard .txlevel p { grid-column:1 / -1; color:var(--me); }
 .wizard .txlevel.bad b, .wizard .txlevel.bad label { color:var(--me); }
+
+/* top bar: menu on the left; the radio in use, its frequency and the mode stand out */
+.bar .radio .freq { font-size:20px; color:var(--accent); letter-spacing:.01em; }
+.pick.station { border-color:color-mix(in srgb, var(--accent) 70%, transparent); background:color-mix(in srgb, var(--accent) 16%, var(--raised)); color:var(--text); }
+.pick.station::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--accent); flex:none; }
+.seg.modes { border-color:color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.seg.modes button[aria-pressed="true"] { background:var(--accent); color:var(--bg); }
+.bar .health .pop { right:auto; left:-8px; }

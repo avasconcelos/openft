@@ -43,6 +43,7 @@ function loadPrefs(): Prefs {
     policy: stored("cq-policy", "strongest") as CqPolicy,
     holdTx: stored("hold-tx", "0") === "1",
     worked: stored("worked-scope", "band") as WorkedScope,
+    drawersOpen: stored("drawers-open", "1") === "1",
   };
 }
 
@@ -50,6 +51,7 @@ function storePrefs(p: Prefs) {
   const set = (k: string, v: string) => localStorage.setItem(`openft-${k}`, v);
   set("lang", p.lang); set("theme", p.theme); set("wf-colors", p.colors); set("cq-policy", p.policy); set("worked-scope", p.worked);
   set("advanced", p.advanced ? "1" : "0"); set("wait-73", p.wait73 ? "1" : "0"); set("hold-tx", p.holdTx ? "1" : "0");
+  set("drawers-open", p.drawersOpen ? "1" : "0");
 }
 
 const initialPrefs = loadPrefs();
@@ -59,7 +61,8 @@ export function App() {
   const [settings, setSettings] = useState<api.Settings | null>(null);
   const [prefs, setPrefs] = useState(initialPrefs);
   const { theme, colors, advanced, wait73, policy, holdTx } = prefs;
-  const [drawer, setDrawer] = useState(() => stored("drawer-in", "1") === "1");
+  // RX and TX start open unless the person chose otherwise in Settings
+  const [drawer, setDrawer] = useState(initialPrefs.drawersOpen);
   const [level, setLevel] = useState<number | null>(null);
   const [levels, setLevels] = useState<number[]>([]);
   const [clock, setClock] = useState<api.Clock | null>(null);
@@ -83,7 +86,7 @@ export function App() {
   const [lastDone, setLastDone] = useState<string | null>(null);
   const drawCost = useRef<number[]>([]);
   const [txError, setTxError] = useState<string | null>(null);
-  const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
+  const [outOpen, setOutOpen] = useState(initialPrefs.drawersOpen);
   const [power, setPower] = useState(() => Number(stored("power", "100")));
   // the assistant's TX test can change the level too
   useEffect(() => {
@@ -171,7 +174,7 @@ export function App() {
     document.documentElement.lang = prefs.lang;
   }, [theme, prefs.lang]);
   useEffect(() => {
-    for (const [k, v] of [["drawer-in", drawer], ["drawer-out", outOpen], ["contacts", contactsOpen]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
+    for (const [k, v] of [["contacts", contactsOpen]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
     localStorage.setItem("openft-power", String(power));
     localStorage.setItem("openft-rx", String(rxHz));
     localStorage.setItem("openft-tx", String(txHz));
@@ -419,15 +422,15 @@ export function App() {
     <>
       <header className="bar">
         <div className="side">
+        <Menu align="left" className="pick mainmenu" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
+        <Health items={[
+          { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
+          { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", text: audioText },
+          ...(active?.rig.model ? [{ id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
+          ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
+          ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
+        ]} />
         <div className="brand">open<span>ft</span></div>
-        {settings && settings.radios.length > 0 && (
-          <Menu align="left" className="pick" title={t("radio.pick")}
-            label={<>{radioName(active ?? settings.radios[0], Math.max(0, settings.radios.indexOf(active ?? settings.radios[0])))}<span className="chev" aria-hidden>▾</span></>}
-            items={[...settings.radios.map((r, i): Item => [radioName(r, i), () => switchRadio(r.id), r.id === settings.active]), "-", [t("radio.manage"), () => switchRadio("manage")]]} />
-        )}
-        <div className="seg modes" role="group" aria-label={t("radio.ftMode")}>
-          {(["FT8", "FT4"] as const).map((m) => <button key={m} aria-pressed={m === mode} onClick={() => chooseMode(m)}>{m}</button>)}
-        </div>
         </div>
         <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
           {tuned && <span className="mono freq">{formatHz(tuned.freqHz)}</span>}
@@ -437,14 +440,14 @@ export function App() {
             items={bandsFor(mode).map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand])} />
         </div>
         <div className="side end">
-        <Health items={[
-          { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
-          { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", text: audioText },
-          ...(active?.rig.model ? [{ id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
-          ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
-          ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
-        ]} />
-        <Menu className="pick" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
+        {settings && settings.radios.length > 0 && (
+          <Menu className="pick station" title={t("radio.pick")}
+            label={<>{radioName(active ?? settings.radios[0], Math.max(0, settings.radios.indexOf(active ?? settings.radios[0])))}<span className="chev" aria-hidden>▾</span></>}
+            items={[...settings.radios.map((r, i): Item => [radioName(r, i), () => switchRadio(r.id), r.id === settings.active]), "-", [t("radio.manage"), () => switchRadio("manage")]]} />
+        )}
+        <div className="seg modes" role="group" aria-label={t("radio.ftMode")}>
+          {(["FT8", "FT4"] as const).map((m) => <button key={m} aria-pressed={m === mode} onClick={() => chooseMode(m)}>{m}</button>)}
+        </div>
         </div>
       </header>
       <UpdateBar busy={!!onAir || !!qso} halt={stopTx} />
