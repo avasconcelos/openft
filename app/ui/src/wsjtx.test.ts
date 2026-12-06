@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { Settings } from "./api";
 import { fromWsjtx, matchDevice, type WsjtxFound } from "./wsjtx";
 
-const INPUTS = [{ id: "pulseaudio:alsa_input.pci-0000_00_1f.3.analog-stereo", name: "Built-in Audio" }, { id: "alsa:hw:2,0", name: "USB Audio CODEC" }];
-const OUTPUTS = [{ id: "pulseaudio:alsa_output.pci-0000_00_1f.3.analog-stereo", name: "Built-in Audio" }];
+const INPUTS = [{ id: "pulseaudio:alsa_input.pci-0000_00_1f.3.analog-stereo", name: "Built-in Audio", usb: null }, { id: "alsa:hw:2,0", name: "USB Audio CODEC", usb: null }];
+const OUTPUTS = [{ id: "pulseaudio:alsa_output.pci-0000_00_1f.3.analog-stereo", name: "Built-in Audio", usb: null }];
 const FOUND: WsjtxFound = {
   callsign: "PY4KS", grid: "GH80AC", rig: "Xiegu G90", rigModel: 3088, port: "/dev/ttyUSB0", baud: 19200, ptt: "vox",
   input: "alsa_input.pci-0000_00_1f.3.analog-stereo", output: "alsa_output.pci-0000_00_1f.3.analog-stereo", log: null,
 };
 const EMPTY: Settings = {
-  callsign: "", grid: "", active: "1", share: { targets: [], acceptReplies: false }, psk: { enabled: true }, omlog: { enabled: false, url: "", key: "" },
+  callsign: "", grid: "", active: "1", share: { targets: [], acceptReplies: false }, psk: { enabled: true }, omlog: { enabled: false, url: "", key: "" }, names: [],
   radios: [{ id: "1", name: "", input: "", output: "", rig: { model: 0, port: "", baud: 9600, ptt: "vox" } }],
 };
 

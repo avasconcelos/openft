@@ -14,6 +14,8 @@ export interface Settings {
   psk: { enabled: boolean };
   /** Sending contacts and decodes to om-logger. */
   omlog: OmlogSettings;
+  /** Names given to sound cards and serial ports, by USB socket. */
+  names: DeviceName[];
 }
 export interface OmlogSettings { enabled: boolean; url: string; key: string }
 /** A program that gets openft's decodes, status and logged contacts. */
@@ -71,7 +73,14 @@ export interface RigSettings {
 export interface Input {
   id: string;
   name: string;
+  /** USB socket, null when not on USB. */
+  usb: string | null;
 }
+/** What a device is to a radio. */
+export type DeviceKind = "rx" | "tx" | "cat";
+/** A name the user gave a sound card or port ("IC-7300 RX"), by USB socket. */
+export interface DeviceName { kind: DeviceKind; usb: string; name: string }
+export interface Port { path: string; name: string; usb: string | null }
 export interface Clock {
   /** null when the clock could not be checked */
   ok: boolean | null;
@@ -172,7 +181,7 @@ export type RigEvent =
   | { kind: "lost"; reason: string }
   | ({ kind: "meters" } & Meters);
 export const rigModels = () => invoke<{ id: number; maker: string; name: string }[]>("rig_models");
-export const rigPorts = () => invoke<{ path: string; name: string }[]>("rig_ports");
+export const rigPorts = () => invoke<Port[]>("rig_ports");
 /** Connects (model 0 disconnects); resolves to the first reading. */
 export const rigConnect = (rig: RigSettings) => invoke<RigEvent | null>("rig_connect", { rig });
 /** Tunes the radio. Never transmits. */

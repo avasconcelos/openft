@@ -65,6 +65,7 @@ impl AppState {
 struct InputOut {
     id: String,
     name: String,
+    usb: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -108,6 +109,7 @@ fn list_inputs() -> Result<Vec<InputOut>, String> {
         .map(|d| InputOut {
             id: d.id,
             name: d.name,
+            usb: d.usb_path,
         })
         .collect())
 }
@@ -120,6 +122,7 @@ fn list_outputs() -> Result<Vec<InputOut>, String> {
         .map(|d| InputOut {
             id: d.id,
             name: d.name,
+            usb: d.usb_path,
         })
         .collect())
 }

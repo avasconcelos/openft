@@ -19,6 +19,25 @@ pub struct Radio {
     pub rig: crate::rig::RigSettings,
 }
 
+/// What a device is to a radio: its audio in, its audio out, or its CAT port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceKind {
+    Rx,
+    Tx,
+    Cat,
+}
+
+/// A name the user gave a sound card or serial port ("IC-7300 RX"), kept
+/// by the USB socket it is on, so identical devices don't swap names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceName {
+    pub kind: DeviceKind,
+    /// `openft_core::usb::UsbPort::key`
+    pub usb: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -35,6 +54,8 @@ pub struct Settings {
     pub psk: crate::psk::PskSettings,
     /// Sending contacts and decodes to om-logger.
     pub omlog: crate::omlog::OmlogSettings,
+    /// Names given to sound cards and serial ports.
+    pub names: Vec<DeviceName>,
     // Before radio profiles there was a single radio: read only, to migrate.
     #[serde(skip_serializing)]
     input: String,
@@ -89,6 +110,24 @@ pub fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_settings_load_without_names_and_names_round_trip() {
+        let old: Settings =
+            serde_json::from_str(r#"{"callsign":"PY4KS","grid":"GH80AC","radios":[],"active":""}"#)
+                .unwrap();
+        assert!(old.names.is_empty());
+        let mut s = old.clone();
+        s.names.push(DeviceName {
+            kind: DeviceKind::Rx,
+            usb: "pci-0000:00:14.0-usb-0:3.1".into(),
+            name: "IC-7300 RX".into(),
+        });
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(text.contains(r#""kind":"rx""#));
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.names, s.names);
+    }
 
     #[test]
     fn single_radio_from_older_versions_becomes_a_profile() {
