@@ -9,7 +9,16 @@ const local = (l: string) => names.get(l) ?? names.set(l, new Intl.DisplayNames(
  * country (Hawaii, Azores): those stay as they are; a country itself is
  * shown in the interface language.
  */
+const cache = new Map<string, string>();
+
 export function countryName(cty: string, flag: string | null | undefined, lang = locale()): string {
+  const k = `${lang}|${cty}|${flag}`;
+  let name = cache.get(k);
+  if (name === undefined) cache.set(k, (name = nameOf(cty, flag, lang)));
+  return name;
+}
+
+function nameOf(cty: string, flag: string | null | undefined, lang: string): string {
   if (!flag || flag.length !== 2) return cty;
   const code = flag.toUpperCase();
   const english = en.of(code);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Contact } from "./api";
-import { search, sortBy } from "./logbook";
+import { applyFilters, choices, keyOf, NO_FILTERS, search, sortBy } from "./logbook";
 
 const c = (call: string, startMs: number, country: string, flag: string, band = "40m"): Contact => ({
   call, grid: null, band, freqHz: 0, mode: "FT8", rstSent: "-10", rstRcvd: "-12", startMs, endMs: startMs,
@@ -20,5 +20,25 @@ describe("logbook", () => {
     expect(sortBy(LOG, "startMs", "desc").map((x) => x.call)).toEqual(["PT7PT", "JA1XYZ", "K1ABC"]);
     expect(sortBy(LOG, "call", "asc").map((x) => x.call)).toEqual(["JA1XYZ", "K1ABC", "PT7PT"]);
     expect(LOG[0].call).toBe("PT7PT"); // the original is untouched
+  });
+  it("filters by period, band, mode and country", () => {
+    const now = Date.UTC(2026, 11, 5, 20, 0);
+    const day = 86_400_000;
+    const log = [c("A1A", now - 1000, "Brazil", "br"), c("B1B", now - 3 * day, "Japan", "jp", "20m"), c("C1C", now - 40 * day, "Brazil", "br"), c("D1D", Date.UTC(2025, 5, 1), "Japan", "jp")];
+    const calls = (f: Partial<typeof NO_FILTERS>) => applyFilters(log, { ...NO_FILTERS, ...f }, now).map((x) => x.call);
+    expect(calls({})).toEqual(["A1A", "B1B", "C1C", "D1D"]);
+    expect(calls({ period: "today" })).toEqual(["A1A"]);
+    expect(calls({ period: "7d" })).toEqual(["A1A", "B1B"]);
+    expect(calls({ period: "year" })).toEqual(["A1A", "B1B", "C1C"]);
+    expect(calls({ period: "range", from: "2025-06-01", to: "2025-06-01" })).toEqual(["D1D"]);
+    expect(calls({ band: "20m" })).toEqual(["B1B"]);
+    expect(calls({ mode: "ft8", country: "Brazil" })).toEqual(["A1A", "C1C"]);
+  });
+  it("offers only what the log has, and keys survive a save", () => {
+    const ch = choices(LOG);
+    expect(ch.bands).toEqual(["40m", "20m"]);
+    expect(ch.modes).toEqual(["FT8"]);
+    expect(ch.countries.map((x) => x.name)).toEqual(["Brazil", "United States", "Japan"]);
+    expect(keyOf({ ...LOG[0] })).toBe(keyOf(LOG[0]));
   });
 });
