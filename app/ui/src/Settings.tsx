@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "./api";
 import { nickname, usedBy } from "./devices";
+import { Wizard } from "./Wizard";
 import type { OptExtra } from "./Menu";
 import { LANGS, t, type Key, type Lang } from "./i18n";
 import type { CqPolicy } from "./qso";
@@ -113,7 +114,8 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     api.listOutputs().then(setOutputs).catch((e) => setError(humanError(e)));
     api.findOmIngestion().then(setIngestion).catch(() => {});
     api.findWsjtx().then((w) => setWsjtx(w && (w.callsign || w.rigModel) ? w : null)).catch(() => {});
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && onCancel();
+    // Escape inside the "new radio" assistant closes only the assistant
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && !document.querySelector(".wzback") && onCancel();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -145,6 +147,13 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     const r: api.Radio = from ? { ...from, id, name: t("set.radio.copy", { name: radioName(from, s.radios.indexOf(from)) }) } : { id, name: "", input: "", output: "", rig: NO_RIG };
     setS({ ...s, radios: [...s.radios, r] });
     setEditing(id);
+  };
+  const [wizard, setWizard] = useState(false);
+  const fromWizard = (r: Omit<api.Radio, "id">, names: api.DeviceName[]) => {
+    const id = newId();
+    setS({ ...s, radios: [...s.radios, { ...r, id }], names });
+    setEditing(id);
+    setWizard(false);
   };
   const remove = () => {
     const rest = s.radios.filter((r) => r.id !== radio.id);
@@ -214,13 +223,17 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
           )}
           {tab === "radios" && radio && (
             <section>
+              {wizard && (
+                <Wizard radios={s.radios} names={s.names ?? []} onDone={fromWizard}
+                  onManual={() => { setWizard(false); add(); }} onClose={() => setWizard(false)} />
+              )}
               <div className="radios">
                 {s.radios.map((r, i) => (
                   <button type="button" key={r.id} aria-pressed={r.id === radio.id} onClick={() => setEditing(r.id)}>
                     {radioName(r, i)}{r.id === s.active && <small> · {t("set.radio.inUse")}</small>}
                   </button>
                 ))}
-                <button type="button" className="add" onClick={() => add()}>+ {t("set.radio.add")}</button>
+                <button type="button" className="add" onClick={() => setWizard(true)}>+ {t("set.radio.add")}</button>
               </div>
               <label>{t("set.radio.name")}<input value={radio.name} onChange={(e) => setRadio({ name: e.target.value })} placeholder={t("set.radio.namePh")} /></label>
               <div className="field">{t("set.radio.rx")}

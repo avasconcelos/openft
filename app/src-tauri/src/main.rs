@@ -48,6 +48,8 @@ struct AppState {
     share: Mutex<Option<Arc<share::Share>>>,
     psk: Mutex<Option<Arc<psk::Psk>>>,
     omlog: Mutex<Option<Arc<omlog::Omlog>>>,
+    /// Live levels of sound cards for the setup assistant: set to stop them.
+    meter: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl AppState {
@@ -542,6 +544,48 @@ fn rig_connect(
     Ok(Some(first))
 }
 
+/// Live level of each input in `ids`, as "meter" events ({ id: dB }) about
+/// six times a second, until [`meter_stop`] or the next `meter_start`. Only
+/// listens: the sound cards are opened for capture.
+#[tauri::command]
+fn meter_start(app: AppHandle, state: State<AppState>, ids: Vec<String>) -> Result<(), String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Some(old) = state
+        .meter
+        .lock()
+        .map_err(|e| e.to_string())?
+        .replace(stop.clone())
+    {
+        old.store(true, Ordering::Relaxed);
+    }
+    std::thread::spawn(move || {
+        let captures: Vec<(String, Capture)> = ids
+            .into_iter()
+            .filter_map(|id| Some((id.clone(), Capture::start(&id).ok()?)))
+            .collect();
+        let mut last: std::collections::HashMap<String, f32> = Default::default();
+        while !stop.load(Ordering::Relaxed) {
+            for (id, c) in &captures {
+                while let Ok(openft_audio::AudioEvent::Block { level_db, .. }) =
+                    c.blocks().try_recv()
+                {
+                    last.insert(id.clone(), level_db);
+                }
+            }
+            let _ = app.emit("meter", &last);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn meter_stop(state: State<AppState>) {
+    if let Some(old) = state.meter.lock().ok().and_then(|mut m| m.take()) {
+        old.store(true, Ordering::Relaxed);
+    }
+}
+
 /// What "Find the radio" found; each part None when not found.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -883,6 +927,8 @@ fn main() {
             tx_tune,
             tx_check,
             find_radio,
+            meter_start,
+            meter_stop,
             tx_gain,
             log_contact,
             get_log,
