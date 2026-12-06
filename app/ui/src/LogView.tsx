@@ -5,7 +5,7 @@ import { BANDS } from "./bands";
 import { countryName } from "./country";
 import { getLang, t, type Key } from "./i18n";
 import { applyFilters, choices, keyOf, NO_FILTERS, sortBy, type Filters, type Period, type SortKey } from "./logbook";
-import { Menu } from "./Menu";
+import { Menu, Select } from "./Menu";
 
 const COLUMNS: [SortKey | null, Key | null][] = [
   ["startMs", "lv.col.when"], ["call", "lv.col.call"], ["country", "lv.col.country"], ["grid", "lv.col.grid"],
@@ -177,27 +177,20 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
       </header>
       <div className="filters">
         <input type="search" placeholder={t("lv.search")} value={filters.q} onChange={(e) => setFilter({ q: e.target.value })} autoFocus />
-        <select value={filters.period} onChange={(e) => setFilter({ period: e.target.value as Period })} aria-label={t("lv.f.period")}>
-          {PERIODS.map(([p, k]) => <option key={p} value={p}>{t(k)}</option>)}
-        </select>
+        <Select label={t("lv.f.period")} value={filters.period} onChange={(v) => setFilter({ period: v as Period })}
+          options={PERIODS.map(([p, k]) => [p, t(k)])} />
         {filters.period === "range" && (
           <>
             <label>{t("lv.f.from")} <input type="date" value={filters.from} onChange={(e) => setFilter({ from: e.target.value })} /></label>
             <label>{t("lv.f.to")} <input type="date" value={filters.to} onChange={(e) => setFilter({ to: e.target.value })} /></label>
           </>
         )}
-        <select value={filters.band} onChange={(e) => setFilter({ band: e.target.value })} aria-label={t("lv.col.band")}>
-          <option value="">{t("lv.f.anyBand")}</option>
-          {options.bands.map((b) => <option key={b} value={b}>{b}</option>)}
-        </select>
-        <select value={filters.mode} onChange={(e) => setFilter({ mode: e.target.value })} aria-label={t("lv.col.mode")}>
-          <option value="">{t("lv.f.anyMode")}</option>
-          {options.modes.map((m) => <option key={m} value={m}>{m}</option>)}
-        </select>
-        <select value={filters.country} onChange={(e) => setFilter({ country: e.target.value })} aria-label={t("lv.col.country")}>
-          <option value="">{t("lv.f.anyCountry")}</option>
-          {options.countries.map((c) => <option key={c.name} value={c.name}>{c.label}</option>)}
-        </select>
+        <Select label={t("lv.col.band")} value={filters.band} onChange={(band) => setFilter({ band })}
+          options={[["", t("lv.f.anyBand")], ...options.bands.map((b): [string, string] => [b, b])]} />
+        <Select label={t("lv.col.mode")} value={filters.mode} onChange={(mode) => setFilter({ mode })}
+          options={[["", t("lv.f.anyMode")], ...options.modes.map((m): [string, string] => [m, m])]} />
+        <Select label={t("lv.col.country")} value={filters.country} onChange={(country) => setFilter({ country })}
+          options={[["", t("lv.f.anyCountry")], ...options.countries.map((c): [string, string] => [c.name, c.label])]} />
         {onlyKeys && <button className="chip on" onClick={() => setOnlyKeys(null)}>{t("lv.f.imported")} ✕</button>}
         {anyFilter && <button className="ghost" onClick={() => { setFilters(NO_FILTERS); setOnlyKeys(null); }}>{t("lv.f.clear")}</button>}
       </div>
@@ -289,12 +282,13 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
         <div className="busy" role="dialog" aria-label={t("lv.rep.title")}>
           <div className="report">
             <h3>{t("lv.rep.title")}</h3>
-            {report.added.length + report.duplicates === 0 && !report.noCall && !report.noDate ? (
+            {report.added.length + report.duplicates + report.repeated === 0 && !report.noCall && !report.noDate ? (
               <p>{t("lv.rep.nothing")}</p>
             ) : (
               <ul>
                 <li className="ok">{t("lv.rep.added", { n: report.added.length })}</li>
                 {report.duplicates > 0 && <li>{t("lv.rep.dup", { n: report.duplicates })}</li>}
+                {report.repeated > 0 && <li>{t("lv.rep.repeated", { n: report.repeated })}</li>}
                 {report.noCall > 0 && <li className="bad">{t("lv.rep.noCall", { n: report.noCall })}</li>}
                 {report.noDate > 0 && <li className="bad">{t("lv.rep.noDate", { n: report.noDate })}</li>}
               </ul>

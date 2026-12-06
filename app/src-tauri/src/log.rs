@@ -277,6 +277,8 @@ pub struct ImportReport {
     pub added: Vec<Contact>,
     /// Contacts already in the log.
     pub duplicates: usize,
+    /// Records repeating an earlier one of the same file.
+    pub repeated: usize,
     /// Records without a callsign.
     pub no_call: usize,
     /// Records without a valid date.
@@ -286,7 +288,8 @@ pub struct ImportReport {
 /// Adds the contacts of `adif` that are not in the log yet.
 pub fn import(path: &Path, adif: &str) -> std::io::Result<ImportReport> {
     let mut log = read(path)?;
-    let mut seen: std::collections::HashSet<_> = log.iter().map(key).collect();
+    let logged: std::collections::HashSet<_> = log.iter().map(key).collect();
+    let mut seen = std::collections::HashSet::new();
     let (contacts, problems) = parse_checked(adif);
     let mut report = ImportReport {
         no_call: problems.iter().filter(|p| **p == Problem::NoCall).count(),
@@ -294,10 +297,13 @@ pub fn import(path: &Path, adif: &str) -> std::io::Result<ImportReport> {
         ..ImportReport::default()
     };
     for c in contacts {
-        if seen.insert(key(&c)) {
-            report.added.push(c);
-        } else {
+        let k = key(&c);
+        if logged.contains(&k) {
             report.duplicates += 1;
+        } else if !seen.insert(k) {
+            report.repeated += 1;
+        } else {
+            report.added.push(c);
         }
     }
     if !report.added.is_empty() {
@@ -402,8 +408,20 @@ mod tests {
                     <CALL:5>pt7pt <QSO_DATE:8>20251205 <TIME_ON:6>180330 <BAND:3>40m <MODE:3>ft8 <EOR>";
         let r = import(&path, text).unwrap();
         assert_eq!(
-            (r.added.len(), r.duplicates, r.no_call, r.no_date),
-            (1, 1, 1, 2)
+            (
+                r.added.len(),
+                r.duplicates,
+                r.repeated,
+                r.no_call,
+                r.no_date
+            ),
+            (1, 0, 1, 1, 2)
+        );
+        // importing it again: now it is in the log
+        let again = import(&path, text).unwrap();
+        assert_eq!(
+            (again.added.len(), again.duplicates, again.repeated),
+            (0, 2, 0)
         );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

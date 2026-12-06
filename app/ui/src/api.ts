@@ -95,6 +95,8 @@ export interface ImportReport {
   added: Contact[];
   /** Already in the log. */
   duplicates: number;
+  /** Repeats of an earlier record in the same file. */
+  repeated: number;
   /** Records skipped: no callsign / no valid date. */
   noCall: number;
   noDate: number;
