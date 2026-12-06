@@ -156,18 +156,40 @@ fn records(text: &str) -> Vec<Vec<(String, String)>> {
     out
 }
 
+/// Why a record could not be read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Problem {
+    NoCall,
+    NoDate,
+}
+
 /// Contacts in an ADIF text. Records without a call or a date are skipped.
 pub fn parse(text: &str) -> Vec<Contact> {
-    records(text)
+    parse_checked(text).0
+}
+
+/// Contacts in an ADIF text, and what was wrong with the records skipped.
+pub fn parse_checked(text: &str) -> (Vec<Contact>, Vec<Problem>) {
+    let mut problems = Vec::new();
+    let contacts = records(text)
         .into_iter()
         .filter_map(|r| {
             let get = |n: &str| r.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
-            let start_ms = to_ms(&get("QSO_DATE")?, &get("TIME_ON").unwrap_or_default())?;
+            let Some(call) = get("CALL").filter(|c| !c.trim().is_empty()) else {
+                problems.push(Problem::NoCall);
+                return None;
+            };
+            let call = call.trim().to_uppercase();
+            let Some(start_ms) =
+                get("QSO_DATE").and_then(|d| to_ms(&d, &get("TIME_ON").unwrap_or_default()))
+            else {
+                problems.push(Problem::NoDate);
+                return None;
+            };
             let end_ms = get("QSO_DATE_OFF")
                 .zip(get("TIME_OFF"))
                 .and_then(|(d, t)| to_ms(&d, &t))
                 .unwrap_or(start_ms);
-            let call = get("CALL")?.to_uppercase();
             let country = openft_core::country_of(&call);
             Some(Contact {
                 grid: get("GRIDSQUARE"),
@@ -192,7 +214,8 @@ pub fn parse(text: &str) -> Vec<Contact> {
                 call,
             })
         })
-        .collect()
+        .collect();
+    (contacts, problems)
 }
 
 /// Adds `c` to the log at `path`, creating it with a header if needed.
@@ -237,31 +260,61 @@ pub fn write_all(path: &Path, contacts: &[Contact]) -> std::io::Result<()> {
 }
 
 /// Same contact: same call, band and mode, started in the same minute.
-fn same(a: &Contact, b: &Contact) -> bool {
-    a.call == b.call
-        && a.band == b.band
-        && a.mode.eq_ignore_ascii_case(&b.mode)
-        && a.start_ms.div_euclid(60_000) == b.start_ms.div_euclid(60_000)
+fn key(c: &Contact) -> (String, String, String, i64) {
+    (
+        c.call.clone(),
+        c.band.clone(),
+        c.mode.to_uppercase(),
+        c.start_ms.div_euclid(60_000),
+    )
+}
+
+/// What an import did.
+#[derive(Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReport {
+    /// Contacts added to the log.
+    pub added: Vec<Contact>,
+    /// Contacts already in the log.
+    pub duplicates: usize,
+    /// Records without a callsign.
+    pub no_call: usize,
+    /// Records without a valid date.
+    pub no_date: usize,
 }
 
 /// Adds the contacts of `adif` that are not in the log yet.
-/// Returns (added, already there).
-pub fn import(path: &Path, adif: &str) -> std::io::Result<(usize, usize)> {
+pub fn import(path: &Path, adif: &str) -> std::io::Result<ImportReport> {
     let mut log = read(path)?;
-    let (mut added, mut skipped) = (0, 0);
-    for c in parse(adif) {
-        if log.iter().any(|l| same(l, &c)) {
-            skipped += 1;
+    let mut seen: std::collections::HashSet<_> = log.iter().map(key).collect();
+    let (contacts, problems) = parse_checked(adif);
+    let mut report = ImportReport {
+        no_call: problems.iter().filter(|p| **p == Problem::NoCall).count(),
+        no_date: problems.iter().filter(|p| **p == Problem::NoDate).count(),
+        ..ImportReport::default()
+    };
+    for c in contacts {
+        if seen.insert(key(&c)) {
+            report.added.push(c);
         } else {
-            log.push(c);
-            added += 1;
+            report.duplicates += 1;
         }
     }
-    if added > 0 {
+    if !report.added.is_empty() {
+        log.extend(report.added.iter().cloned());
         log.sort_by_key(|c| c.start_ms);
         write_all(path, &log)?;
     }
-    Ok((added, skipped))
+    Ok(report)
+}
+
+/// Writes `contacts` as a new ADIF file at `path` (an export).
+pub fn export(path: &Path, contacts: &[Contact]) -> std::io::Result<()> {
+    let mut text = HEADER.to_string();
+    for c in contacts {
+        text.push_str(&to_adif(c));
+    }
+    std::fs::write(path, text)
 }
 
 /// Every contact in the log at `path` (none if there is no log yet).
@@ -309,7 +362,9 @@ mod tests {
         // same contact 20 s later in the minute, plus a new one with a comment
         let other = "<EOH>\n<CALL:5>K1ABC <QSO_DATE:8>20251206 <TIME_ON:6>054655 <BAND:3>20m <MODE:3>FT8 <EOR>\n\
                      <CALL:5>PT7PT <QSO_DATE:8>20251205 <TIME_ON:4>1803 <BAND:3>40m <MODE:3>FT8 <COMMENT:7>tnx Zé! <EOR>";
-        assert_eq!(import(&path, other).unwrap(), (1, 1));
+        let r = import(&path, other).unwrap();
+        assert_eq!((r.added.len(), r.duplicates), (1, 1));
+        assert_eq!(r.added[0].call, "PT7PT");
         let log = read(&path).unwrap();
         assert_eq!(
             log.iter().map(|c| c.call.as_str()).collect::<Vec<_>>(),
@@ -320,6 +375,49 @@ mod tests {
             [("COMMENT".to_string(), "tnx Zé!".to_string())]
         );
         assert!(to_adif(&log[0]).contains("<COMMENT:7>tnx Zé!"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn import_counts_broken_records_and_duplicates_inside_the_file() {
+        let path = temp_log("broken");
+        let text = "<EOH>\n<QSO_DATE:8>20251205 <TIME_ON:4>1803 <EOR>\n\
+                    <CALL:5>PT7PT <EOR>\n\
+                    <CALL:5>PT7PT <QSO_DATE:8>2025XX05 <EOR>\n\
+                    <CALL:5>PT7PT <QSO_DATE:8>20251205 <TIME_ON:4>1803 <BAND:3>40m <MODE:3>FT8 <EOR>\n\
+                    <CALL:5>pt7pt <QSO_DATE:8>20251205 <TIME_ON:6>180330 <BAND:3>40m <MODE:3>ft8 <EOR>";
+        let r = import(&path, text).unwrap();
+        assert_eq!(
+            (r.added.len(), r.duplicates, r.no_call, r.no_date),
+            (1, 1, 1, 2)
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn import_of_thousands_is_quick() {
+        let path = temp_log("many");
+        let many: String = (0..30_000)
+            .map(|i| {
+                to_adif(&Contact {
+                    start_ms: contact().start_ms + i * 120_000,
+                    ..contact()
+                })
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        assert_eq!(import(&path, &many).unwrap().added.len(), 30_000);
+        assert_eq!(import(&path, &many).unwrap().duplicates, 30_000);
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn export_writes_just_the_given_contacts() {
+        let path = temp_log("export");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        export(&path, &[contact()]).unwrap();
+        assert_eq!(read(&path).unwrap(), [contact()]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

@@ -1,72 +1,138 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { BANDS } from "./bands";
 import { countryName } from "./country";
 import { getLang, t, type Key } from "./i18n";
-import { search, sortBy, type SortKey } from "./logbook";
+import { applyFilters, choices, keyOf, NO_FILTERS, sortBy, type Filters, type Period, type SortKey } from "./logbook";
+import { Menu } from "./Menu";
 
 const COLUMNS: [SortKey | null, Key | null][] = [
   ["startMs", "lv.col.when"], ["call", "lv.col.call"], ["country", "lv.col.country"], ["grid", "lv.col.grid"],
   ["band", "lv.col.band"], ["mode", "lv.col.mode"], [null, "lv.col.sent"], [null, "lv.col.rcvd"], [null, null],
 ];
+const PERIODS: [Period, Key][] = [["all", "lv.p.all"], ["today", "lv.p.today"], ["7d", "lv.p.7d"], ["30d", "lv.p.30d"], ["year", "lv.p.year"], ["range", "lv.p.range"]];
+/** Row height in px: the table only draws the rows in view. */
+const ROW = 34;
+const EXTRA_ROWS = 10;
 
 const date = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const time = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 const show = (ms: number) => `${getLang() === "en" ? date(ms) : date(ms).split("-").reverse().join("/")} ${time(ms)}`;
 
-/** The whole contact log: search, sort, edit, delete, import and export. */
-export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact[]; onChange: (list: api.Contact[]) => void; onClose: () => void }) {
-  const [q, setQ] = useState("");
+const adifFilter = [{ name: "ADIF", extensions: ["adi", "adif", "ADI", "ADIF"] }];
+
+type Busy = "importing" | null;
+
+/** The whole contact log: filter, select, edit, delete, import and export. */
+export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact[] | null; onChange: (list: api.Contact[]) => void; onClose: () => void }) {
+  const all = useMemo(() => contacts ?? [], [contacts]);
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  /** Keys of the contacts the last import added, when the user asked to see only those. */
+  const [onlyKeys, setOnlyKeys] = useState<Set<string> | null>(null);
   const [sort, setSort] = useState<[SortKey, "asc" | "desc"]>(["startMs", "desc"]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const lastClicked = useRef<number | null>(null);
   const [editing, setEditing] = useState<api.Contact | null>(null);
   const [deleting, setDeleting] = useState<api.Contact | null>(null);
+  const [askDeleteSel, setAskDeleteSel] = useState(false);
   const [undo, setUndo] = useState<api.Contact[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Busy>(null);
+  const [report, setReport] = useState<api.ImportReport | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (editing) setEditing(null);
+      if (e.key !== "Escape" || busy) return;
+      if (report) setReport(null);
+      else if (editing) setEditing(null);
       else if (deleting) setDeleting(null);
+      else if (askDeleteSel) setAskDeleteSel(false);
       else onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editing, deleting, onClose]);
+  }, [editing, deleting, askDeleteSel, report, busy, onClose]);
 
-  const rows = useMemo(() => sortBy(search(contacts, q), ...sort), [contacts, q, sort]);
+  const options = useMemo(() => choices(all), [all]);
+  const rows = useMemo(() => {
+    const shown = applyFilters(all, filters);
+    return sortBy(onlyKeys ? shown.filter((c) => onlyKeys.has(keyOf(c))) : shown, ...sort);
+  }, [all, filters, onlyKeys, sort]);
+  const filtered = rows.length !== all.length;
+  const selectedRows = useMemo(() => all.filter((c) => selected.has(keyOf(c))), [all, selected]);
+  const shownSelected = rows.filter((c) => selected.has(keyOf(c))).length;
 
+  // only the rows in view are drawn
+  const box = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ top: 0, height: 600 });
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => setView({ top: el.scrollTop, height: el.clientHeight });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [contacts === null]);
+  const first = Math.max(0, Math.floor(view.top / ROW) - EXTRA_ROWS);
+  const last = Math.min(rows.length, Math.ceil((view.top + view.height) / ROW) + EXTRA_ROWS);
+
+  const setFilter = (patch: Partial<Filters>) => { setFilters((f) => ({ ...f, ...patch })); box.current?.scrollTo({ top: 0 }); };
   const store = (list: api.Contact[], msg: string | null) => {
     setError(null);
     return api.saveLog(list).then((saved) => { onChange(saved); setNote(msg); }).catch((e) => setError(String(e)));
   };
   const remove = (c: api.Contact) => {
     setDeleting(null);
-    setUndo(contacts);
-    store(contacts.filter((x) => x !== c), t("lv.deleted", { call: c.call }));
+    setUndo(all);
+    store(all.filter((x) => x !== c), t("lv.deleted", { call: c.call }));
+  };
+  const removeSelected = () => {
+    setAskDeleteSel(false);
+    setUndo(all);
+    const n = selectedRows.length;
+    store(all.filter((c) => !selected.has(keyOf(c))), t("lv.deletedN", { n }));
+    setSelected(new Set());
   };
   const saveEdit = (old: api.Contact, edited: api.Contact) => {
     setEditing(null);
     setUndo(null);
-    store(contacts.map((x) => (x === old ? edited : x)), null);
+    store(all.map((x) => (x === old ? edited : x)), null);
+  };
+  const toggle = (c: api.Contact, index: number, shift: boolean) => {
+    const next = new Set(selected);
+    const on = !next.has(keyOf(c));
+    // shift+click: the whole stretch from the last click takes this state
+    const [a, b] = shift && lastClicked.current !== null ? [Math.min(lastClicked.current, index), Math.max(lastClicked.current, index)] : [index, index];
+    for (const r of rows.slice(a, b + 1)) on ? next.add(keyOf(r)) : next.delete(keyOf(r));
+    lastClicked.current = index;
+    setSelected(next);
+  };
+  const toggleAll = () => {
+    const next = new Set(selected);
+    const on = shownSelected < rows.length;
+    for (const r of rows) on ? next.add(keyOf(r)) : next.delete(keyOf(r));
+    setSelected(next);
   };
   const importAdif = async () => {
-    const path = await open({ multiple: false, filters: [{ name: "ADIF", extensions: ["adi", "adif", "ADI", "ADIF"] }] });
+    const path = await open({ multiple: false, filters: adifFilter });
     if (!path) return;
     setError(null);
+    setBusy("importing");
     try {
       const r = await api.importLog(path);
-      onChange(await api.getLog());
+      if (r.added.length) onChange(await api.getLog());
       setUndo(null);
-      setNote(`${r.added === 1 ? t("lv.imported1") : t("lv.importedN", { n: r.added })}${r.skipped ? t("lv.skipped", { n: r.skipped }) : ""}.`);
-    } catch (e) { setError(String(e)); }
+      setReport(r);
+    } catch (e) { setError(String(e)); } finally { setBusy(null); }
   };
-  const exportAdif = async () => {
-    const path = await save({ defaultPath: "openft.adi", filters: [{ name: "ADIF", extensions: ["adi"] }] });
+  const exportAdif = async (list: api.Contact[] | null) => {
+    const path = await save({ defaultPath: "openft.adi", filters: adifFilter });
     if (!path) return;
-    api.exportLog(path).then((n) => setNote(t("lv.exported", { n }))).catch((e) => setError(String(e)));
+    setError(null);
+    (list ? api.exportContacts(path, list) : api.exportLog(path)).then((n) => setNote(t("lv.exported", { n }))).catch((e) => setError(String(e)));
   };
   const head = (key: SortKey | null, label: Key | null, i: number) => {
     const name = label ? t(label) : "";
@@ -80,57 +146,140 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
       </th>
     );
   };
+  const anyFilter = filtered || onlyKeys !== null;
 
   return (
     <div className="logview" role="dialog" aria-label={t("lv.title")}>
       <header>
-        <h2>{t("lv.title")} <span className="count">{contacts.length}</span></h2>
-        <input type="search" placeholder={t("lv.search")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <h2>{t("lv.title")} <span className="count">{anyFilter ? t("lv.shown", { n: rows.length, total: all.length }) : all.length}</span></h2>
         <div className="spacer" />
-        <button className="ghost" onClick={importAdif}>{t("lv.import")}</button>
-        <button className="ghost" onClick={exportAdif} disabled={contacts.length === 0}>{t("lv.export")}</button>
+        <button className="ghost" onClick={importAdif} disabled={!!busy || contacts === null}>{t("lv.import")}</button>
+        <Menu label={<>{t("lv.export")} <span className="chev" aria-hidden>▾</span></>} className="ghost" items={[
+          [t("lv.exp.all", { n: all.length }), () => exportAdif(null)],
+          ...(anyFilter ? [[t("lv.exp.shown", { n: rows.length }), () => exportAdif(rows)] as [string, () => void]] : []),
+          ...(selected.size ? [[t("lv.exp.selected", { n: selectedRows.length }), () => exportAdif(selectedRows)] as [string, () => void]] : []),
+        ]} />
         <button className="close" onClick={onClose} aria-label={t("lv.close")}>✕</button>
       </header>
+      <div className="filters">
+        <input type="search" placeholder={t("lv.search")} value={filters.q} onChange={(e) => setFilter({ q: e.target.value })} autoFocus />
+        <select value={filters.period} onChange={(e) => setFilter({ period: e.target.value as Period })} aria-label={t("lv.f.period")}>
+          {PERIODS.map(([p, k]) => <option key={p} value={p}>{t(k)}</option>)}
+        </select>
+        {filters.period === "range" && (
+          <>
+            <label>{t("lv.f.from")} <input type="date" value={filters.from} onChange={(e) => setFilter({ from: e.target.value })} /></label>
+            <label>{t("lv.f.to")} <input type="date" value={filters.to} onChange={(e) => setFilter({ to: e.target.value })} /></label>
+          </>
+        )}
+        <select value={filters.band} onChange={(e) => setFilter({ band: e.target.value })} aria-label={t("lv.col.band")}>
+          <option value="">{t("lv.f.anyBand")}</option>
+          {options.bands.map((b) => <option key={b} value={b}>{b}</option>)}
+        </select>
+        <select value={filters.mode} onChange={(e) => setFilter({ mode: e.target.value })} aria-label={t("lv.col.mode")}>
+          <option value="">{t("lv.f.anyMode")}</option>
+          {options.modes.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <select value={filters.country} onChange={(e) => setFilter({ country: e.target.value })} aria-label={t("lv.col.country")}>
+          <option value="">{t("lv.f.anyCountry")}</option>
+          {options.countries.map((c) => <option key={c.name} value={c.name}>{c.label}</option>)}
+        </select>
+        {onlyKeys && <button className="chip on" onClick={() => setOnlyKeys(null)}>{t("lv.f.imported")} ✕</button>}
+        {anyFilter && <button className="ghost" onClick={() => { setFilters(NO_FILTERS); setOnlyKeys(null); }}>{t("lv.f.clear")}</button>}
+      </div>
       {(note || error) && (
         <div className={`note${error ? " bad" : ""}`}>
           {error ?? note}
           {!error && undo && <button className="ghost" onClick={() => { store(undo, t("lv.restored")); setUndo(null); }}>{t("lv.undo")}</button>}
         </div>
       )}
-      <div className="table">
-        {contacts.length === 0 ? (
+      <div className="table" ref={box} onScroll={(e) => setView({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })}>
+        {contacts === null ? (
+          <div className="empty"><span className="spin" aria-hidden /> {t("lv.loading")}</div>
+        ) : all.length === 0 ? (
           <div className="empty">{t("lv.empty")}</div>
         ) : rows.length === 0 ? (
-          <div className="empty">{t("lv.notFound", { q })}</div>
+          <div className="empty">{t("lv.notFound", { q: filters.q })}</div>
         ) : (
           <table>
-            <thead><tr>{COLUMNS.map(([k, n], i) => head(k, n, i))}</tr></thead>
+            <thead>
+              <tr>
+                <th className="sel">
+                  <input type="checkbox" aria-label={t("lv.selectAll")} title={t("lv.selectAll")} checked={shownSelected > 0 && shownSelected === rows.length}
+                    ref={(el) => { if (el) el.indeterminate = shownSelected > 0 && shownSelected < rows.length; }} onChange={toggleAll} />
+                </th>
+                {COLUMNS.map(([k, n], i) => head(k, n, i))}
+              </tr>
+            </thead>
             <tbody>
-              {rows.map((c) => c === editing ? (
-                <EditRow key="edit" contact={c} onSave={(e) => saveEdit(c, e)} onCancel={() => setEditing(null)} />
-              ) : (
-                <tr key={`${c.startMs}${c.call}${c.band}`}>
-                  <td className="mono">{show(c.startMs)}</td>
-                  <td className="mono call">{c.flag ? <span className={`flag fi fi-${c.flag}`} /> : <span className="flag" />}{c.call}</td>
-                  <td>{c.country ? countryName(c.country, c.flag) : ""}</td>
-                  <td className="mono">{c.grid ?? ""}</td>
-                  <td className="mono">{c.band}</td>
-                  <td className="mono">{c.mode}</td>
-                  <td className="mono">{c.rstSent}</td>
-                  <td className="mono">{c.rstRcvd}</td>
-                  <td className="acts">
-                    {c === deleting ? (
-                      <>{t("lv.deleteAsk")} <button className="danger" onClick={() => remove(c)}>{t("lv.yes")}</button><button onClick={() => setDeleting(null)}>{t("lv.no")}</button></>
-                    ) : (
-                      <><button onClick={() => { setDeleting(null); setEditing(c); }}>{t("lv.edit")}</button><button onClick={() => { setEditing(null); setDeleting(c); }}>{t("lv.delete")}</button></>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {first > 0 && <tr className="pad" style={{ height: first * ROW }} />}
+              {rows.slice(first, last).map((c, j) => {
+                const i = first + j;
+                const key = keyOf(c);
+                return c === editing ? (
+                  <EditRow key="edit" contact={c} onSave={(e) => saveEdit(c, e)} onCancel={() => setEditing(null)} />
+                ) : (
+                  <tr key={key} aria-selected={selected.has(key)}>
+                    <td className="sel"><input type="checkbox" aria-label={t("lv.select")} checked={selected.has(key)} onChange={() => {}} onClick={(e) => toggle(c, i, e.shiftKey)} /></td>
+                    <td className="mono">{show(c.startMs)}</td>
+                    <td className="mono call">{c.flag ? <span className={`flag fi fi-${c.flag}`} /> : <span className="flag" />}{c.call}</td>
+                    <td>{c.country ? countryName(c.country, c.flag) : ""}</td>
+                    <td className="mono">{c.grid ?? ""}</td>
+                    <td className="mono">{c.band}</td>
+                    <td className="mono">{c.mode}</td>
+                    <td className="mono">{c.rstSent}</td>
+                    <td className="mono">{c.rstRcvd}</td>
+                    <td className="acts">
+                      {c === deleting ? (
+                        <>{t("lv.deleteAsk")} <button className="danger" onClick={() => remove(c)}>{t("lv.yes")}</button><button onClick={() => setDeleting(null)}>{t("lv.no")}</button></>
+                      ) : (
+                        <><button onClick={() => { setDeleting(null); setEditing(c); }}>{t("lv.edit")}</button><button onClick={() => { setEditing(null); setDeleting(c); }}>{t("lv.delete")}</button></>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {last < rows.length && <tr className="pad" style={{ height: (rows.length - last) * ROW }} />}
             </tbody>
           </table>
         )}
       </div>
+      {selected.size > 0 && (
+        <div className="selbar" role="status">
+          <span>{selectedRows.length === 1 ? t("lv.sel.one") : t("lv.sel.count", { n: selectedRows.length })}</span>
+          {askDeleteSel ? (
+            <>{t("lv.sel.deleteAsk", { n: selectedRows.length })} <button className="btn stop" onClick={removeSelected}>{t("lv.yes")}</button><button className="btn plain" onClick={() => setAskDeleteSel(false)}>{t("lv.no")}</button></>
+          ) : (
+            <>
+              <button className="btn go" onClick={() => exportAdif(selectedRows)}>{t("lv.sel.export")}</button>
+              <button className="btn plain" onClick={() => setAskDeleteSel(true)}>{t("lv.sel.delete")}</button>
+              <button className="btn plain" onClick={() => setSelected(new Set())}>{t("lv.sel.clear")}</button>
+            </>
+          )}
+        </div>
+      )}
+      {busy && <div className="busy" role="status"><span className="spin" aria-hidden /> {t("lv.importing")}</div>}
+      {report && (
+        <div className="busy" role="dialog" aria-label={t("lv.rep.title")}>
+          <div className="report">
+            <h3>{t("lv.rep.title")}</h3>
+            {report.added.length + report.duplicates === 0 && !report.noCall && !report.noDate ? (
+              <p>{t("lv.rep.nothing")}</p>
+            ) : (
+              <ul>
+                <li className="ok">{t("lv.rep.added", { n: report.added.length })}</li>
+                {report.duplicates > 0 && <li>{t("lv.rep.dup", { n: report.duplicates })}</li>}
+                {report.noCall > 0 && <li className="bad">{t("lv.rep.noCall", { n: report.noCall })}</li>}
+                {report.noDate > 0 && <li className="bad">{t("lv.rep.noDate", { n: report.noDate })}</li>}
+              </ul>
+            )}
+            <div className="acts">
+              {report.added.length > 0 && <button className="btn plain" onClick={() => { setOnlyKeys(new Set(report.added.map(keyOf))); setFilters(NO_FILTERS); setReport(null); }}>{t("lv.rep.show")}</button>}
+              <button className="btn go" onClick={() => setReport(null)} autoFocus>{t("lv.rep.ok")}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
