@@ -57,7 +57,6 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const [search, setSearch] = useState<"idle" | "busy" | "found" | "wrong" | "none">("idle");
   const [found, setFound] = useState<api.Found | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [heard, setHeard] = useState<boolean | null>(null);
   const [pickCard, setPickCard] = useState(false);
   const [report, setReport] = useState<string | null>(null);
   const [passed, setPassed] = useState<boolean | null>(null);
@@ -121,14 +120,14 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
     const usb = inputs.find((i) => i.id === id)?.usb;
     const out = usb ? outputs.find((o) => o.usb === usb)?.id : undefined;
     set({ input: id, ...(out ? { output: out } : {}) });
-    setPickCard(false); setHeard(null);
+    setPickCard(false);
     log(`card ${id} (output ${out ?? "?"})`);
   };
 
   const canGo =
     step === "model" ? d.model >= 0 :
     step === "find" ? search === "found" :
-    step === "hear" ? heard === true && !!d.input :
+    step === "hear" ? !!d.input :
     step === "test" ? passed === true :
     true;
   const go = (dir: 1 | -1) => {
@@ -149,7 +148,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
     onDone(radio);
   };
   const copyReport = async () => {
-    const summary = `assistant: ${JSON.stringify(radioFrom(d, ""))} heard=${heard}`;
+    const summary = `assistant: ${JSON.stringify(radioFrom(d, ""))}`;
     try {
       const [text] = await api.diagnostics(summary);
       const ok = await navigator.clipboard.writeText(text).then(() => true, () => false);
@@ -170,6 +169,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
         {step === "model" && (
           <section>
             <h3>{t("wz.model.q")}</h3>
+            <p className="caution">⚠ {t("wz.model.onlyOne")}</p>
             <div className="chips">
               {KITS.map((k) => (
                 <button type="button" key={k.model} aria-pressed={d.model === k.model} onClick={() => chooseModel(k.model, k.name)}>{k.name}</button>
@@ -262,21 +262,8 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
                     onChange={chooseCard} />
                 </div>
                 <div className="bigmeter"><Meter db={levels[d.input]} /></div>
-                {heard === null && (
-                  <div className="acts">
-                    <button type="button" className="btn plain" onClick={() => { setHeard(false); log("hear: no"); }}>{t("wz.no")}</button>
-                    <button type="button" className="btn go" onClick={() => { setHeard(true); log(`hear: yes (${levels[d.input]?.toFixed(0)} dB)`); }}>{t("wz.yes")}</button>
-                  </div>
-                )}
-                {heard === true && <p className="ok">✔ {t("wz.hear.ok")}</p>}
-                {heard === false && (
-                  <>
-                    <p className="bad">{t("wz.hear.help")}</p>
-                    <div className="acts">
-                      <button type="button" className="btn plain" onClick={() => setPickCard(true)}>{t("wz.hear.other")}</button>
-                      <button type="button" className="btn go" onClick={() => setHeard(null)}>{t("wz.hear.retry")}</button>
-                    </div>
-                  </>
+                {levelWord(levels[d.input]) === "none" && (
+                  <p className="muted">{t("wz.hear.help")}</p>
                 )}
               </>
             )}
