@@ -574,4 +574,7 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard details.checks summary::after { content:" ▾"; color:var(--muted); font-size:11px; }
 .wizard details.checks[open] summary::after { content:" ▴"; }
 .wizard .portpick { display:grid; grid-template-columns:1fr 160px; gap:12px; max-width:560px; }
-.wizard section > * { flex-shrink:0; }
+.wizard section > * { flex-shrink:0; max-width:620px; }
+/* the modal lives inside Settings: its sections are not the form's narrow ones */
+.settings .wizard section { max-width:none; }
+.wizard section { scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
