@@ -46,19 +46,59 @@ pub enum RigEvent {
     State { freq_hz: u64, mode: String },
     /// The radio stopped answering (it is retried every second).
     Lost { reason: String },
+    /// While transmitting: what the radio itself reports. `None`: it can't tell.
+    Meters {
+        ptt: Option<bool>,
+        power_w: Option<f32>,
+        swr: Option<f32>,
+        /// 0–1.
+        alc: Option<f32>,
+    },
 }
 
 /// How often the radio is read.
 const POLL: Duration = Duration::from_secs(1);
+/// How often its meters are read while transmitting.
+const METERS: Duration = Duration::from_millis(300);
 
 pub struct RigConn {
     rig: Arc<Mutex<Rig>>,
     /// A connection of its own for PTT, so unkeying never waits for a reading.
     ptt: Option<Arc<CatPtt>>,
+    /// Transmitting: the meters are read too.
+    #[cfg_attr(not(test), allow(dead_code))] // set by the transmitter through the shared flag
+    watching: Arc<AtomicBool>,
+    /// The power before a low-power tune, put back once off the air.
+    restore: Arc<Mutex<Option<f32>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     // dropped last: stops rigctld
     _daemon: Option<Rigctld>,
+}
+
+/// Power, SWR and ALC as the radio reports them; a reading it refuses is
+/// remembered, so it isn't asked again on this connection.
+fn meters(rig: &mut Rig, refused: &mut Vec<&'static str>) -> Result<RigEvent, RigError> {
+    let mut get = |name: &'static str| -> Result<Option<f32>, RigError> {
+        if refused.contains(&name) {
+            return Ok(None);
+        }
+        let v = rig.level(name)?;
+        if v.is_none() {
+            refused.push(name);
+        }
+        Ok(v)
+    };
+    let power_w = get("RFPOWER_METER_WATTS")?;
+    let swr = get("SWR")?;
+    let alc = get("ALC")?;
+    let ptt = rig.ptt()?;
+    Ok(RigEvent::Meters {
+        ptt,
+        power_w,
+        swr,
+        alc,
+    })
 }
 
 fn read(rig: &mut Rig) -> Result<RigEvent, RigError> {
@@ -68,12 +108,30 @@ fn read(rig: &mut Rig) -> Result<RigEvent, RigError> {
     })
 }
 
+/// What [`RigConn::check`] read: the frequency and mode, whether the radio
+/// is keyed (None: it doesn't say), and its power (0–1, None: it doesn't say).
+pub type Check = (
+    Result<RigEvent, RigError>,
+    Result<Option<bool>, RigError>,
+    Option<f32>,
+);
+
 impl RigConn {
     /// Connects and reads the radio once; that first reading is returned
     /// and then sent again every second through `emit`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn open(
         cfg: &RigSettings,
         emit: Arc<dyn Fn(RigEvent) + Send + Sync>,
+    ) -> Result<(RigConn, RigEvent), RigError> {
+        Self::open_watched(cfg, emit, Arc::default())
+    }
+
+    /// Same; the meters are read while `watching` is set (on the air).
+    pub fn open_watched(
+        cfg: &RigSettings,
+        emit: Arc<dyn Fn(RigEvent) + Send + Sync>,
+        watching: Arc<AtomicBool>,
     ) -> Result<(RigConn, RigEvent), RigError> {
         let daemon = if cfg.model == NET_RIGCTL {
             None
@@ -93,13 +151,47 @@ impl RigConn {
         };
         let rig = Arc::new(Mutex::new(rig));
         let stop = Arc::new(AtomicBool::new(false));
-        let (r, s) = (rig.clone(), stop.clone());
+        let restore: Arc<Mutex<Option<f32>>> = Arc::default();
+        let (r, s, w, back) = (rig.clone(), stop.clone(), watching.clone(), restore.clone());
         let thread = std::thread::spawn(move || {
+            let mut refused = Vec::new();
+            // off the air again: the power the operator had comes back
+            let put_back = |rig: &Mutex<Rig>| {
+                let mut saved = back.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(p) = *saved {
+                    let done = rig
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .set_level("RFPOWER", p);
+                    if done.is_ok() {
+                        crate::applog::line("rig", &format!("power back to {:.0}%", p * 100.0));
+                        *saved = None;
+                    }
+                }
+            };
+            let mut last_read = std::time::Instant::now();
             while !s.load(Ordering::Relaxed) {
-                std::thread::sleep(POLL);
+                std::thread::sleep(Duration::from_millis(50));
                 if s.load(Ordering::Relaxed) {
                     break;
                 }
+                if !w.load(Ordering::Relaxed) {
+                    put_back(&r);
+                }
+                if w.load(Ordering::Relaxed) {
+                    let got = meters(
+                        &mut r.lock().unwrap_or_else(|e| e.into_inner()),
+                        &mut refused,
+                    );
+                    if let Ok(m) = got {
+                        emit(m);
+                    }
+                    std::thread::sleep(METERS);
+                }
+                if last_read.elapsed() < POLL {
+                    continue;
+                }
+                last_read = std::time::Instant::now();
                 let got = {
                     let mut rig = r.lock().unwrap_or_else(|e| e.into_inner());
                     let got = read(&mut rig);
@@ -120,6 +212,8 @@ impl RigConn {
             RigConn {
                 rig,
                 ptt,
+                watching,
+                restore,
                 stop,
                 thread: Some(thread),
                 _daemon: daemon,
@@ -134,6 +228,45 @@ impl RigConn {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .set_frequency(hz)
+    }
+
+    /// While transmitting, read the radio's meters (power, SWR, ALC, PTT) too.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn watch(&self, on: bool) {
+        self.watching.store(on, Ordering::Relaxed);
+    }
+
+    /// What the radio says before transmitting, without transmitting: its
+    /// frequency and mode, whether it is keyed now, and its power (0–1).
+    pub fn check(&self) -> Check {
+        let mut rig = self.rig.lock().unwrap_or_else(|e| e.into_inner());
+        let state = read(&mut rig);
+        let ptt = rig.ptt();
+        let power = rig.level("RFPOWER").ok().flatten();
+        (state, ptt, power)
+    }
+
+    /// Lowers the power to `fraction` (0–1 of the radio's maximum) for a tune;
+    /// the old power comes back by itself once off the air. Ok(false): the
+    /// radio doesn't let openft read or set its power.
+    pub fn lower_power(&self, fraction: f32) -> Result<bool, RigError> {
+        let mut rig = self.rig.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(now) = rig.level("RFPOWER")? else {
+            return Ok(false);
+        };
+        let mut saved = self.restore.lock().unwrap_or_else(|e| e.into_inner());
+        // a second tune keeps the power from before the first
+        if saved.is_none() {
+            *saved = Some(now);
+        }
+        match rig.set_level("RFPOWER", fraction) {
+            Ok(()) => Ok(true),
+            Err(RigError::Refused(_)) => {
+                *saved = None;
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// What keys the radio, when it is set to key through CAT.
@@ -156,6 +289,43 @@ const STOP_TRIES: usize = 3;
 
 impl Keyer for CatPtt {
     fn key(&self, on: bool) -> Result<(), String> {
+        let t0 = std::time::Instant::now();
+        let r = self.key_once(on);
+        crate::applog::line(
+            "ptt",
+            &format!(
+                "{} {} in {} ms",
+                if on { "T 1" } else { "T 0" },
+                match &r {
+                    Ok(()) => "ok".to_string(),
+                    Err(e) => format!("FAILED ({e})"),
+                },
+                t0.elapsed().as_millis()
+            ),
+        );
+        r
+    }
+
+    fn unkey_now(&self) -> Result<(), String> {
+        let t0 = std::time::Instant::now();
+        let r = self.unkey_confirmed();
+        crate::applog::line(
+            "ptt",
+            &format!(
+                "stop: {} in {} ms",
+                match &r {
+                    Ok(()) => "off".to_string(),
+                    Err(e) => format!("NOT CONFIRMED ({e})"),
+                },
+                t0.elapsed().as_millis()
+            ),
+        );
+        r
+    }
+}
+
+impl CatPtt {
+    fn key_once(&self, on: bool) -> Result<(), String> {
         let mut rig = self.rig.lock().unwrap_or_else(|e| e.into_inner());
         let first = match rig.as_mut() {
             Some(r) => r.set_ptt(on),
@@ -174,7 +344,7 @@ impl Keyer for CatPtt {
         }
     }
 
-    fn unkey_now(&self) -> Result<(), String> {
+    fn unkey_confirmed(&self) -> Result<(), String> {
         let mut conn = self.stop.lock().unwrap_or_else(|e| e.into_inner());
         let mut last = String::new();
         for _ in 0..STOP_TRIES {
@@ -203,6 +373,14 @@ impl Drop for RigConn {
         // never leave the radio on the air when the connection goes away
         if let Some(p) = &self.ptt {
             let _ = p.unkey_now();
+        }
+        // a tune cut short by switching radios: its power comes back too
+        if let Some(p) = *self.restore.lock().unwrap_or_else(|e| e.into_inner()) {
+            let _ = self
+                .rig
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_level("RFPOWER", p);
         }
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
@@ -243,11 +421,13 @@ mod tests {
         let addr = listener.local_addr().unwrap().to_string();
         let freq = Arc::new(Mutex::new(21_074_000u64));
         let ptt = Arc::new(AtomicBool::new(false));
+        let power = Arc::new(Mutex::new(String::from("1.000")));
         let log = seen.clone();
         std::thread::spawn(move || {
             // one thread per client, like rigctld
             for s in listener.incoming().flatten() {
-                let (freq, log, ptt) = (freq.clone(), log.clone(), ptt.clone());
+                let (freq, log, ptt, power) =
+                    (freq.clone(), log.clone(), ptt.clone(), power.clone());
                 std::thread::spawn(move || {
                     let mut w = s.try_clone().unwrap();
                     for line in BufReader::new(s).lines().map_while(Result::ok) {
@@ -271,6 +451,14 @@ mod tests {
                                 }
                             }
                             ["t"] => format!("{}\n", u8::from(ptt.load(Ordering::SeqCst))),
+                            ["l", "RFPOWER_METER_WATTS"] => "48.000000\n".into(),
+                            ["l", "SWR"] => "1.200000\n".into(),
+                            ["l", "RFPOWER"] => format!("{}\n", power.lock().unwrap()),
+                            ["L", "RFPOWER", v] => {
+                                log.lock().unwrap().push(line.clone());
+                                *power.lock().unwrap() = v.to_string();
+                                "RPRT 0\n".into()
+                            }
                             _ => "RPRT -11\n".into(),
                         };
                         if w.write_all(a.as_bytes()).is_err() {
@@ -351,6 +539,81 @@ mod tests {
     }
 
     #[test]
+    fn while_watched_the_meters_are_read_and_unknown_ones_are_none() {
+        let cfg = RigSettings {
+            model: NET_RIGCTL,
+            port: fake_rigctld(),
+            baud: 0,
+            ptt: Ptt::Vox,
+        };
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let (conn, _) =
+            RigConn::open(&cfg, Arc::new(move |e| sink.lock().unwrap().push(e))).unwrap();
+        conn.watch(true);
+        std::thread::sleep(Duration::from_millis(700));
+        conn.watch(false);
+        let meters = RigEvent::Meters {
+            ptt: Some(false),
+            power_w: Some(48.0),
+            swr: Some(1.2),
+            alc: None,
+        };
+        assert!(
+            events.lock().unwrap().contains(&meters),
+            "{:?}",
+            events.lock().unwrap()
+        );
+    }
+
+    #[test]
+    fn low_power_holds_while_on_the_air_and_the_old_power_comes_back_after() {
+        let (port, seen) = fake_rigctld_seen();
+        let cfg = RigSettings {
+            model: NET_RIGCTL,
+            port,
+            baud: 0,
+            ptt: Ptt::Vox,
+        };
+        let on_air = Arc::new(AtomicBool::new(true));
+        let (conn, _) = RigConn::open_watched(&cfg, Arc::new(|_| {}), on_air.clone()).unwrap();
+        assert!(
+            conn.lower_power(0.1).unwrap(),
+            "the radio lets openft set the power"
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["L RFPOWER 0.100"],
+            "low while on the air"
+        );
+        on_air.store(false, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["L RFPOWER 0.100", "L RFPOWER 1.000"],
+            "back to the old power once off the air"
+        );
+    }
+
+    #[test]
+    fn checking_reads_the_radio_without_keying_it() {
+        let (port, seen) = fake_rigctld_seen();
+        let cfg = RigSettings {
+            model: NET_RIGCTL,
+            port,
+            baud: 0,
+            ptt: Ptt::Cat,
+        };
+        let (conn, _) = RigConn::open(&cfg, Arc::new(|_| {})).unwrap();
+        let (state, ptt, power) = conn.check();
+        assert!(matches!(state, Ok(RigEvent::State { .. })));
+        assert_eq!(ptt.unwrap(), Some(false));
+        assert_eq!(power, Some(1.0));
+        assert!(seen.lock().unwrap().is_empty(), "no T or L command sent");
+    }
+
+    #[test]
     fn stop_unkeys_at_once_while_a_key_command_hangs() {
         let (port, seen) = fake_rigctld_with(OnKey::Hang);
         let cfg = RigSettings {
@@ -373,6 +636,54 @@ mod tests {
         );
         assert_eq!(*seen.lock().unwrap(), ["T 1", "T 0"]);
         let _ = keying.join();
+    }
+
+    /// The whole transmit chain against Hamlib's own dummy radio (model 1), when
+    /// rigctld is installed (CI installs it): key, the radio confirms, Stop
+    /// unkeys and confirms, and the meters can be read on the air.
+    #[test]
+    fn hamlib_dummy_radio_keys_confirms_and_stops() {
+        if std::process::Command::new("rigctld")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("rigctld not installed: skipped");
+            return;
+        }
+        let cfg = RigSettings {
+            model: 1,
+            port: String::new(),
+            baud: 0,
+            ptt: Ptt::Cat,
+        };
+        let on_air = Arc::new(AtomicBool::new(false));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let (conn, first) = RigConn::open_watched(
+            &cfg,
+            Arc::new(move |e| sink.lock().unwrap().push(e)),
+            on_air.clone(),
+        )
+        .expect("the dummy radio answers");
+        assert!(matches!(first, RigEvent::State { .. }), "{first:?}");
+        let key = conn.keyer().expect("a CAT keyer");
+        key.key(true).expect("keyed");
+        on_air.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(800));
+        let keyed = events.lock().unwrap().iter().any(|e| {
+            matches!(
+                e,
+                RigEvent::Meters {
+                    ptt: Some(true),
+                    ..
+                }
+            )
+        });
+        assert!(keyed, "the radio reports TX: {:?}", events.lock().unwrap());
+        key.unkey_now().expect("Stop unkeys and the radio confirms");
+        on_air.store(false, Ordering::Relaxed);
+        drop(conn);
     }
 
     #[test]

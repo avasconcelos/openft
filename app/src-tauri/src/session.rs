@@ -67,9 +67,15 @@ pub enum Event {
         label: String,
         start_ms: i64,
         decodes: Vec<DecodeOut>,
+        /// When the decoding ended (Unix ms), to see how long the screen takes.
+        decoded_ms: i64,
     },
     /// The audio input dropped (`lost` holds the reason) or came back.
     Audio { lost: Option<String> },
+}
+
+fn now_ms() -> i64 {
+    (crate::tx::now_s() * 1000.0) as i64
 }
 
 fn country(message: &str) -> Option<&'static openft_core::Country> {
@@ -88,14 +94,28 @@ pub fn run(
     let decoder = std::thread::spawn(move || {
         let mut decoder = Ft8LibDecoder::new();
         for (id, samples) in slot_rx {
+            let ready_ms = now_ms();
             // a failed decode shows as an empty slot
             let mut decodes = decoder
                 .decode(id.mode, &samples, SLOT_SAMPLE_RATE)
                 .unwrap_or_default();
             decodes.sort_by(|a, b| a.freq_hz.total_cmp(&b.freq_hz));
+            let decoded_ms = now_ms();
+            // late audio or a slow decode is what makes decodes show late
+            crate::applog::line(
+                "decode",
+                &format!(
+                    "slot {}: {} decodes, audio complete at +{:.2} s, decoded in {} ms",
+                    id.label(),
+                    decodes.len(),
+                    (ready_ms - id.start_ms) as f64 / 1000.0,
+                    decoded_ms - ready_ms
+                ),
+            );
             emit2(Event::Slot {
                 label: id.label(),
                 start_ms: id.start_ms,
+                decoded_ms,
                 decodes: decodes
                     .into_iter()
                     .map(|d| DecodeOut {

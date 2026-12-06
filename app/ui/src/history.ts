@@ -12,6 +12,8 @@ export interface Decode {
 }
 
 export interface Slot {
+  /** When the decoding ended (Unix ms); set on decodes from the radio. */
+  decodedMs?: number;
   label: string;
   startMs: number;
   decodes: Decode[];

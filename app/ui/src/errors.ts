@@ -7,6 +7,7 @@ const KNOWN: [RegExp, Key, (m: RegExpMatchArray) => Record<string, string>][] = 
   [/^the radio refused the command \(Hamlib (.+)\)$/, "err.refused", (m) => ({ code: m[1] })],
   [/^the audio output to the radio is not open$/, "err.noOutput", () => ({})],
   [/^the radio is not connected$/, "err.noRadio", () => ({})],
+  [/^PTT is set to CAT, but the radio is not connected$/, "err.catPttNoRig", () => ({})],
   [/^no contacts in the log yet$/, "err.emptyLog", () => ({})],
 ];
 

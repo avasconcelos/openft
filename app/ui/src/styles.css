@@ -190,14 +190,13 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .meterv .fill { position:absolute; left:0; right:0; bottom:0; background:var(--cq); transition:height .12s; }
 .meterv .fill.hot { background:var(--me); } .meterv .fill.low { background:var(--new); }
 .meterv.tx .fill { background:var(--tx); transition:none; }
-input.vert { writing-mode:vertical-lr; direction:rtl; width:20px; margin:0; accent-color:var(--accent); cursor:pointer; }
-input.vert.tx { accent-color:var(--tx); }
-/* drawn by hand: WebKitGTK fills a vertical range from the wrong end */
-input.vert { -webkit-appearance:none; appearance:none; background:transparent; }
-input.vert::-webkit-slider-runnable-track { width:8px; border-radius:4px; background:linear-gradient(to top, var(--tx) var(--v, 0%), var(--line) var(--v, 0%)); }
-input.vert::-webkit-slider-thumb { -webkit-appearance:none; width:20px; height:20px; margin-left:-6px; border-radius:50%; background:var(--text); border:3px solid var(--tx); box-shadow:0 1px 4px rgba(0,0,0,.4); }
-input.vert:focus-visible { outline:none; }
-input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(in srgb, var(--tx) 40%, transparent); }
+/* vertical slider, drawn by hand (see VSlider.tsx) */
+.vslider { position:relative; width:24px; height:100%; display:flex; justify-content:center; cursor:pointer; touch-action:none; outline:none; }
+.vslider .track { position:relative; width:8px; height:100%; border-radius:4px; background:var(--line); }
+.vslider .fill { position:absolute; left:0; right:0; bottom:0; border-radius:4px; background:var(--accent); }
+.vslider .thumb { position:absolute; left:50%; width:20px; height:20px; transform:translate(-50%, 50%); border-radius:50%; background:var(--text); border:3px solid var(--accent); box-shadow:0 1px 4px rgba(0,0,0,.4); }
+.vslider.tx .fill { background:var(--tx); } .vslider.tx .thumb { border-color:var(--tx); }
+.vslider:focus-visible .thumb { box-shadow:0 0 0 3px color-mix(in srgb, var(--tx) 40%, transparent); }
 
 @media (max-width: 1000px) {
   main { grid-template-columns:1fr; grid-template-rows:1fr 1fr; }
@@ -295,9 +294,6 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .settings input:not([type="checkbox"]), .settings select { background-color:var(--surface); border:1px solid var(--line); border-radius:7px; padding:7px 9px; font-size:14px; color:var(--text); }
 .settings select { padding-right:30px; background-position:right 11px center; }
 .settings .seg { align-self:flex-start; }
-.seg button.soon { position:relative; opacity:.45; cursor:default; }
-.seg button.soon[data-tip]::after { right:auto; left:50%; top:auto; bottom:calc(100% + 8px); transform:translate(-50%,4px); }
-.seg button.soon[data-tip]:hover::after { opacity:1; transform:translate(-50%,0); }
 .settings .radios { display:flex; flex-wrap:wrap; gap:6px; }
 .settings .radios button { border:1px solid var(--line); background:none; border-radius:8px; padding:6px 12px; cursor:pointer; color:var(--muted); font-size:14px; }
 .settings .radios button[aria-pressed="true"] { border-color:var(--accent); color:var(--text); background:color-mix(in srgb, var(--accent) 12%, transparent); }
@@ -469,3 +465,37 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .update { display:flex; align-items:center; gap:12px; padding:7px 14px; font-size:14px; background:color-mix(in srgb, var(--accent) 10%, var(--surface)); border-bottom:1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .update > span { flex:1; min-width:0; }
 .update small { color:var(--muted); }
+.settings header .diag-msg { font-size:12px; color:var(--muted); max-width:420px; }
+
+/* on the air: what the radio reports */
+.txpanel { position:fixed; right:16px; bottom:84px; z-index:30; width:340px; display:grid; gap:8px; padding:12px 14px; background:var(--surface); border:1px solid var(--tx); border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.35); font-size:13px; }
+.txpanel b { color:var(--tx); }
+.txpanel dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; }
+.txpanel dt { color:var(--muted); }
+.txpanel dd { margin:0; display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.txpanel p { margin:0; white-space:normal; }
+.txpanel .bad { color:var(--me); }
+.txbarm { display:inline-block; width:110px; height:8px; border-radius:4px; background:var(--line); overflow:hidden; }
+.txbarm i { display:block; height:100%; background:var(--tx); }
+.txbarm.bad i { background:var(--me); }
+.txbar .acts .tune { font-weight:600; letter-spacing:.04em; }
+.txcheck { border-color:var(--line); }
+.txcheck b { color:var(--text); }
+.txcheck ul { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+.txcheck li { display:grid; grid-template-columns:18px 1fr; gap:6px; line-height:1.35; }
+.txcheck li span { font-weight:700; text-align:center; }
+.txcheck li.ok span { color:var(--cq); }
+.txcheck li.bad span, .txcheck li.bad { color:var(--me); }
+.txcheck li.warn span { color:var(--new); }
+.txcheck .sum { color:var(--muted); }
+.txcheck .acts { display:flex; justify-content:flex-end; gap:8px; }
+
+/* how the radio transmits: one choice per line, with what it means */
+.pttpick { display:grid; gap:6px; }
+.pttpick label { display:grid; grid-template-columns:auto 1fr; gap:10px; align-items:start; padding:8px 10px; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+.pttpick label.on { border-color:var(--accent); background:var(--raised); }
+.pttpick input { margin:3px 0 0; accent-color:var(--accent); }
+.pttpick span { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; }
+.pttpick b { color:var(--text); font-weight:600; }
+.pttpick em { font-style:normal; font-size:11px; padding:1px 6px; border-radius:9px; color:var(--cq); border:1px solid var(--cq); }
+.pttpick small { flex-basis:100%; color:var(--muted); }
