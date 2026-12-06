@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+openft-core.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]

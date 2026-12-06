@@ -503,6 +503,7 @@ fn rig_models() -> Result<Vec<ModelOut>, String> {
 struct PortOut {
     path: String,
     name: String,
+    usb: Option<String>,
 }
 
 /// Serial ports a radio can be on.
@@ -513,6 +514,7 @@ fn rig_ports() -> Vec<PortOut> {
         .map(|p| PortOut {
             path: p.path,
             name: p.name,
+            usb: p.usb,
         })
         .collect()
 }
