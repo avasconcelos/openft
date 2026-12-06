@@ -95,6 +95,9 @@ export interface IngestionFound { url: string; key: string; callsign: string; gr
 export const findOmIngestion = () => invoke<IngestionFound | null>("find_om_ingestion");
 export const findWsjtx = () => invoke<import("./wsjtx").WsjtxFound | null>("find_wsjtx");
 export const listInputs = () => invoke<Input[]>("list_inputs");
+/** The card's capture volume in percent; null when openft cannot set it. */
+export const inputVolume = (id: string) => invoke<number | null>("input_volume", { id });
+export const setInputVolume = (id: string, percent: number) => invoke<void>("set_input_volume", { id, percent });
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
 export const startListening = (input: string, mode: "FT8" | "FT4") => invoke<void>("start_listening", { input, mode });

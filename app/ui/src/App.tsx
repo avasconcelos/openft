@@ -20,6 +20,8 @@ import { Waterfall } from "./Waterfall";
 import { indexLog, workedState, workedTip, type WorkedScope, type WorkedState } from "./worked";
 import { humanError, knownError } from "./errors";
 import { localHm, localHms } from "./localtime";
+import { useInputVolume } from "./input-volume";
+import { VSlider } from "./VSlider";
 
 const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"], ["new", "filter.new"]];
 /** Good input level range, WSJT-X scale (dB). */
@@ -110,6 +112,7 @@ export function App() {
   onAirRef.current = onAir;
 
   const active = settings?.radios.find((r) => r.id === settings.active) ?? null;
+  const [inVol, setInVol] = useInputVolume(active?.input, drawer);
   const tuned = radio?.kind === "state" ? radio : null;
   const onBand = tuned ? bandOf(tuned.freqHz) ?? "" : radioBand;
   const dialHz = tuned ? tuned.freqHz : dialOf(radioBand, mode);
@@ -425,7 +428,7 @@ export function App() {
       <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
-        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} />
+        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} volume={inVol} onVolume={setInVol} />
         <section className="pane">
           <header>
             <h2>{t("pane.band")}</h2>
@@ -554,13 +557,13 @@ function Bars({ snr }: { snr: number }) {
   );
 }
 
-function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz }: { open: boolean; onToggle: () => void; level: number | null; avg: number | null; rxHz: number; onRxHz: (hz: number) => void }) {
+function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz, volume, onVolume }: { open: boolean; onToggle: () => void; level: number | null; avg: number | null; rxHz: number; onRxHz: (hz: number) => void; volume: number | null; onVolume: (v: number) => void }) {
   const pct = (db: number) => `${(Math.min(db, LEVEL_MAX) / LEVEL_MAX) * 100}%`;
   const hint = level === null ? "none" : level < LEVEL_LOW ? "low" : level > LEVEL_HIGH ? "high" : "good";
   return (
     <aside className={`drawer left${open ? "" : " closed"}`}>
       <div className="drawer-body">
-        <div className="lv">
+        <div className={`lv${volume !== null ? " two" : ""}`}>
           <h3>{t("rx.title")}</h3>
           <div className="gauge">
             <div className="meterv">
@@ -571,8 +574,11 @@ function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz }: { open: boole
               <i className="tri ideal" style={{ bottom: pct(LEVEL_IDEAL) }} title={t("rx.ideal", { db: LEVEL_IDEAL })} />
               {avg !== null && <i className="tri avg" style={{ bottom: pct(avg) }} title={t("rx.avg", { db: Math.round(avg) })} />}
             </div>
+            {/* the sound card's own capture volume, next to the level it gives */}
+            {volume !== null && <VSlider value={Math.min(100, volume)} onChange={onVolume} label={t("rx.volume")} />}
           </div>
           <span className="val">{level === null ? "--" : Math.round(level)} dB</span>
+          {volume !== null && <span className="vol" title={t("rx.volume")}>{t("rx.volShort", { v: volume })}</span>}
           <span className={`hint ${hint === "good" ? "ok" : "bad"}`}>{t(`rx.${hint}`)}</span>
           <HzField label={t("tune.rx")} value={rxHz} onChange={onRxHz} />
         </div>

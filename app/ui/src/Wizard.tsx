@@ -9,6 +9,7 @@ import { copyText, ReportBox } from "./Report";
 import { Select, type Opt } from "./Menu";
 import { TxTest } from "./TxTest";
 import { KITS, kitFor, levelWord, radioFrom, stepsFor, type Draft, type Step } from "./wizard-steps";
+import { useInputVolume } from "./input-volume";
 
 const COMMON_BAUDS = [115200, 38400, 19200, 9600, 4800];
 const bauds = (first: number) => [...new Set([first, ...COMMON_BAUDS])];
@@ -65,6 +66,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const [ports, setPorts] = useState<api.Port[]>([]);
   /** A port or speed chosen by hand is being tested. */
   const [testing, setTesting] = useState(false);
+  const [inVol, setInVol] = useInputVolume(d.input);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".reportback") && onClose();
@@ -248,6 +250,13 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
                     onChange={chooseCard} />
                 </div>
                 <div className="bigmeter"><Meter db={levels[d.input]} /></div>
+                {inVol !== null && (
+                  <div className="txlevel">
+                    <label htmlFor="wz-invol">{t("rx.volume")}</label>
+                    <input id="wz-invol" type="range" min={0} max={100} value={Math.min(100, inVol)} onChange={(e) => setInVol(Number(e.target.value))} />
+                    <b>{inVol}%</b>
+                  </div>
+                )}
                 {levelWord(levels[d.input]) === "none" && (
                   <p className="muted">{t("wz.hear.help")}</p>
                 )}

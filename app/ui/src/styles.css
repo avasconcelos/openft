@@ -180,6 +180,8 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .ftab .lbl { writing-mode:vertical-rl; transform:rotate(180deg); }
 .ftab .chev { font-size:14px; line-height:1; }
 .lv { display:flex; flex-direction:column; align-items:center; gap:6px; width:58px; }
+.lv.two { width:84px; }
+.lv .vol { font-size:11px; color:var(--muted); }
 .lv h3 { margin:0; font-size:12px; font-weight:700; }
 .lv .val { font:600 13px "JetBrains Mono", monospace; }
 .lv .hint { font-size:11px; color:var(--muted); text-align:center; min-height:15px; }
