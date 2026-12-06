@@ -122,6 +122,20 @@ fn list(output: bool, include_virtual: bool) -> Result<Vec<InputDevice>, AudioEr
     Ok(list)
 }
 
+/// Capture volume of an input, in percent: only for sound-server inputs
+/// (the "pulseaudio:" ones); raw ALSA devices give None.
+pub fn input_volume(id: &str) -> Option<u32> {
+    crate::pactl::source_volume(id.strip_prefix("pulseaudio:")?)
+}
+
+/// Sets the capture volume of a sound-server input, in percent.
+pub fn set_input_volume(id: &str, percent: u32) -> Result<(), String> {
+    let name = id
+        .strip_prefix("pulseaudio:")
+        .ok_or("this input has no volume openft can set")?;
+    crate::pactl::set_source_volume(name, percent)
+}
+
 /// Finds an input by exact id, or by a case-insensitive substring of its id or name.
 pub(crate) fn find_device(query: &str) -> Result<cpal::Device, AudioError> {
     find(query, false)

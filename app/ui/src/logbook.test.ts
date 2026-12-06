@@ -24,7 +24,7 @@ describe("logbook", () => {
   it("filters by period, band, mode and country", () => {
     const now = Date.UTC(2026, 11, 5, 20, 0);
     const day = 86_400_000;
-    const log = [c("A1A", now - 1000, "Brazil", "br"), c("B1B", now - 3 * day, "Japan", "jp", "20m"), c("C1C", now - 40 * day, "Brazil", "br"), c("D1D", Date.UTC(2025, 5, 1), "Japan", "jp")];
+    const log = [c("A1A", now - 1000, "Brazil", "br"), c("B1B", now - 3 * day, "Japan", "jp", "20m"), c("C1C", now - 40 * day, "Brazil", "br"), c("D1D", new Date(2025, 5, 1, 12).getTime(), "Japan", "jp")];
     const calls = (f: Partial<typeof NO_FILTERS>) => applyFilters(log, { ...NO_FILTERS, ...f }, now).map((x) => x.call);
     expect(calls({})).toEqual(["A1A", "B1B", "C1C", "D1D"]);
     expect(calls({ period: "today" })).toEqual(["A1A"]);

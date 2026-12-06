@@ -13,7 +13,10 @@ type Phase = "checking" | "ready" | "onAir" | "ask" | "ok" | "fail";
 type Fail = StopWhy | "notSeen" | "stillOnAir" | "error";
 
 const TONE_HZ = 1500;
-const volume = () => Number(localStorage.getItem("openft-power") ?? "100");
+const volume = () => {
+  const v = Number(localStorage.getItem("openft-power") ?? "100");
+  return Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 100;
+};
 const log = (line: string) => api.logUi(`wizard test ${line}`).catch(() => {});
 
 /**
@@ -31,6 +34,7 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
   const [fail, setFail] = useState<Fail | null>(null);
   const [detail, setDetail] = useState("");
   const [warn, setWarn] = useState<"alc" | null>(null);
+  const [vol, setVol] = useState(volume);
   const since = useRef(0);
   const metersRef = useRef<api.Meters | null>(null);
   metersRef.current = meters;
@@ -49,7 +53,7 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
         await api.rigConnect(d.model ? radioFrom(d, "").rig : NO_RIG);
         if (d.output) await api.openOutput(d.output, volume() / 100);
         const items = await api.txCheck(d.model > 0, catPtt);
-        const list = checkRows(items, { volume: volume(), clockOk: null, grid: "-" }).filter((r) => r.id !== "clock" && r.id !== "grid");
+        const list = checkRows(items, { volume: volume(), clockOk: null, grid: "-" }).filter((r) => r.id !== "clock" && r.id !== "grid" && r.id !== "volume");
         setRows(list);
         log(`checks ${list.map((r) => `${r.id}=${r.ok}`).join(" ")}`);
       } catch (e) {
@@ -104,6 +108,15 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
   };
   const retry = () => { setPhase("ready"); setFail(null); setLowered(false); };
 
+  // openft's own TX level, the same as the slider on the main screen: it can be
+  // changed here, so a level at 0 (or too high for the ALC) never blocks the test
+  const changeVol = (v: number) => {
+    setVol(v);
+    localStorage.setItem("openft-power", String(v));
+    window.dispatchEvent(new CustomEvent("openft-power", { detail: v }));
+    api.txGain(v / 100).catch(() => {});
+    log(`tx level ${v}%`);
+  };
   const bad = rows.some((r) => r.ok === false);
   const row = (r: Row) => <li key={r.id} className={r.ok === true ? "ok" : r.ok === false ? "bad" : "warn"}>{r.ok === true ? "✔" : r.ok === false ? "✖" : "!"} {r.text}</li>;
   // the ways back that fit this failure
@@ -132,6 +145,15 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
         )
       )}
 
+      {phase !== "checking" && (
+        <div className={`txlevel${vol === 0 ? " bad" : ""}`}>
+          <label htmlFor="wz-txlevel">{t("wz.test.level")}</label>
+          <input id="wz-txlevel" type="range" min={0} max={100} value={vol} onChange={(e) => changeVol(Number(e.target.value))} />
+          <b>{vol}%</b>
+          {vol === 0 && <p>{t("chk.volume.bad")}</p>}
+        </div>
+      )}
+
       {phase === "ready" && (
         bad ? <p className="bad">{t("wz.test.fixFirst")}</p> : (
           <>
@@ -139,7 +161,7 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
               <b>⚠ {t("wz.test.lower")}</b>
               <label className="check"><input type="checkbox" checked={lowered} onChange={(e) => setLowered(e.target.checked)} /> {t("wz.test.lowered")}</label>
             </div>
-            <div className="acts"><button type="button" className="btn go" disabled={!lowered} onClick={transmit}>{t("wz.test.go")}</button></div>
+            <div className="acts"><button type="button" className="btn go" disabled={!lowered || vol === 0} onClick={transmit}>{t("wz.test.go")}</button></div>
           </>
         )
       )}

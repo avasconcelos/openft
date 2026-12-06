@@ -1,5 +1,6 @@
 import type { Contact } from "./api";
 import { countryName } from "./country";
+import { dayStart, fromLocal } from "./localtime";
 
 export type SortKey = "startMs" | "call" | "country" | "grid" | "band" | "mode";
 
@@ -26,7 +27,7 @@ export type Period = "all" | "today" | "7d" | "30d" | "year" | "range";
 export interface Filters {
   q: string;
   period: Period;
-  /** "YYYY-MM-DD" (UTC), for period "range"; empty = open. */
+  /** "YYYY-MM-DD" (local), for period "range"; empty = open. */
   from: string;
   to: string;
   /** Empty = any. */
@@ -38,17 +39,17 @@ export interface Filters {
 
 export const NO_FILTERS: Filters = { q: "", period: "all", from: "", to: "", band: "", mode: "", country: "" };
 
-const DAY = 86_400_000;
+/** Local midnight `n` days before the day of `ms` (DST-safe). */
+const daysBack = (ms: number, n: number) => { const d = new Date(dayStart(ms)); d.setDate(d.getDate() - n); return d.getTime(); };
 
-/** [from, to) in ms for a period, UTC days like the log. */
+/** [from, to) in ms for a period, in local days like the screen. */
 export function periodRange(f: Filters, now = Date.now()): [number, number] {
-  const today = Math.floor(now / DAY) * DAY;
   switch (f.period) {
-    case "today": return [today, Infinity];
-    case "7d": return [today - 6 * DAY, Infinity];
-    case "30d": return [today - 29 * DAY, Infinity];
-    case "year": return [Date.UTC(new Date(now).getUTCFullYear(), 0, 1), Infinity];
-    case "range": return [f.from ? Date.parse(`${f.from}T00:00:00Z`) : -Infinity, f.to ? Date.parse(`${f.to}T00:00:00Z`) + DAY : Infinity];
+    case "today": return [dayStart(now), Infinity];
+    case "7d": return [daysBack(now, 6), Infinity];
+    case "30d": return [daysBack(now, 29), Infinity];
+    case "year": return [new Date(new Date(now).getFullYear(), 0, 1).getTime(), Infinity];
+    case "range": return [f.from ? fromLocal(f.from) : -Infinity, f.to ? daysBack(fromLocal(f.to), -1) : Infinity];
     default: return [-Infinity, Infinity];
   }
 }

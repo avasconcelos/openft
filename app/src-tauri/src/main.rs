@@ -104,6 +104,21 @@ fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Capture volume of an input in percent (the card's, as pavucontrol shows);
+/// None when openft cannot set it (no sound server).
+#[tauri::command]
+fn input_volume(id: String) -> Option<u32> {
+    openft_audio::input_volume(&id)
+}
+
+/// Sets the capture volume of an input, in percent. Only the computer's sound
+/// card changes, never the radio.
+#[tauri::command]
+fn set_input_volume(id: String, percent: u32) -> Result<(), String> {
+    applog::line("audio", &format!("input volume {id} -> {percent}%"));
+    openft_audio::set_input_volume(&id, percent)
+}
+
 #[tauri::command]
 fn list_inputs() -> Result<Vec<InputOut>, String> {
     let list = openft_audio::list_inputs(false).map_err(|e| e.to_string())?;
@@ -938,6 +953,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             list_inputs,
+            input_volume,
+            set_input_volume,
             list_outputs,
             get_settings,
             save_settings,

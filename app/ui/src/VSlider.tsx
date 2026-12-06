@@ -31,7 +31,8 @@ export function VSlider({ value, onChange, label, className = "" }: { value: num
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); set(e.clientY); }}
       onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) set(e.clientY); }}
       onKeyDown={(e) => { const v = valueAfterKey(value, e.key); if (v !== null) { e.preventDefault(); onChange(v); } }}
-      onWheel={(e) => onChange(Math.min(100, Math.max(0, value + (e.deltaY < 0 ? 1 : -1))))}>
+      // the wheel only moves it once clicked: scrolling past it must not change the TX level
+      onWheel={(e) => document.activeElement === e.currentTarget && onChange(Math.min(100, Math.max(0, value + (e.deltaY < 0 ? 1 : -1))))}>
       <div className="track" ref={track}>
         <div className="fill" style={{ height: `${value}%` }} />
         <div className="thumb" style={{ bottom: `${value}%` }} />

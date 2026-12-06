@@ -17,6 +17,10 @@ pub struct Radio {
     pub output: String,
     /// Radio control (CAT); model 0 = none.
     pub rig: crate::rig::RigSettings,
+    /// openft's TX level for this radio, percent; None = not set yet.
+    pub tx_level: Option<u32>,
+    /// The RX sound card's capture volume for this radio, percent; None = leave the card as it is.
+    pub rx_volume: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -54,6 +58,7 @@ impl Settings {
                 input: std::mem::take(&mut self.input),
                 output: std::mem::take(&mut self.output),
                 rig: std::mem::take(&mut self.rig),
+                ..Default::default()
             });
         }
         if !self.radios.iter().any(|r| r.id == self.active) {
@@ -137,6 +142,8 @@ mod tests {
                     baud: 19200,
                     ptt: crate::rig::Ptt::Cat,
                 },
+                tx_level: Some(40),
+                rx_volume: Some(62),
             }],
             active: "a".into(),
             ..Settings::default()

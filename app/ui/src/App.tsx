@@ -19,6 +19,9 @@ import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
 import { indexLog, workedState, workedTip, type WorkedScope, type WorkedState } from "./worked";
 import { humanError, knownError } from "./errors";
+import { localHm, localHms } from "./localtime";
+import { useInputVolume } from "./input-volume";
+import { VSlider } from "./VSlider";
 
 const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"], ["new", "filter.new"]];
 /** Good input level range, WSJT-X scale (dB). */
@@ -82,6 +85,12 @@ export function App() {
   const [txError, setTxError] = useState<string | null>(null);
   const [outOpen, setOutOpen] = useState(() => stored("drawer-out", "1") === "1");
   const [power, setPower] = useState(() => Number(stored("power", "100")));
+  // the assistant's TX test can change the level too
+  useEffect(() => {
+    const on = (e: Event) => setPower((e as CustomEvent<number>).detail);
+    window.addEventListener("openft-power", on);
+    return () => window.removeEventListener("openft-power", on);
+  }, []);
   // "Your frequency" shows only what came after its last Clear
   const [mineSince, setMineSince] = useState(0);
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
@@ -103,6 +112,23 @@ export function App() {
   onAirRef.current = onAir;
 
   const active = settings?.radios.find((r) => r.id === settings.active) ?? null;
+  /** Bumped after openft sets a card's volume itself, so the slider reads it again. */
+  const [volSet, setVolSet] = useState(0);
+  const [inVol, setCardVol] = useInputVolume(active?.input, `${drawer} ${volSet}`);
+  // the RX and TX levels belong to the radio: saved once the slider rests
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const saveTimer = useRef<number | undefined>(undefined);
+  const keepLevel = (patch: Pick<api.Radio, "txLevel"> | Pick<api.Radio, "rxVolume">) => {
+    const s = settingsRef.current;
+    if (!s) return;
+    const next = { ...s, radios: s.radios.map((r) => (r.id === s.active ? { ...r, ...patch } : r)) };
+    settingsRef.current = next;
+    setSettings(next);
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => api.saveSettings(settingsRef.current!).catch(() => {}), 600);
+  };
+  const setInVol = (v: number) => { setCardVol(v); keepLevel({ rxVolume: v }); };
   const tuned = radio?.kind === "state" ? radio : null;
   const onBand = tuned ? bandOf(tuned.freqHz) ?? "" : radioBand;
   const dialHz = tuned ? tuned.freqHz : dialOf(radioBand, mode);
@@ -162,8 +188,16 @@ export function App() {
     setLevels([]);
     setRadio(null);
     if (!r) return;
+    // this radio's own levels: the TX level, and the RX card's volume when it was set
+    const level = r.txLevel ?? Number(stored("power", "100"));
+    setPower(level);
+    localStorage.setItem("openft-power", String(level));
+    if (r.rxVolume != null) {
+      await api.setInputVolume(r.input, r.rxVolume).catch(() => {});
+      setVolSet((n) => n + 1);
+    }
     await api.startListening(r.input, modeRef.current).catch((err) => setLost(humanError(err)));
-    if (r.output) await api.openOutput(r.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(humanError(err)));
+    if (r.output) await api.openOutput(r.output, level / 100).catch((err) => setTxError(humanError(err)));
     else await api.closeOutput();
     if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
     else api.rigConnect(NO_RIG).catch(() => {});
@@ -418,7 +452,7 @@ export function App() {
       <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
-        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} />
+        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} volume={inVol} onVolume={setInVol} />
         <section className="pane">
           <header>
             <h2>{t("pane.band")}</h2>
@@ -439,6 +473,7 @@ export function App() {
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={setTxHz} power={power} onPower={(v) => {
           setPower(v);
+          keepLevel({ txLevel: v });
           api.txGain(v / 100).catch(() => {});
         }} />
       </main>
@@ -491,7 +526,7 @@ function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots
       {slots.length === 0 && <div className="empty">{empty}</div>}
       {slots.map((s) => (
         <div key={s.startMs + s.label}>
-          <div className="slot-sep mono">{s.label.replace(/(\d\d)(\d\d)(\d\d)/, "$1:$2:$3")}</div>
+          <div className="slot-sep mono">{localHms(s.startMs)}</div>
           {s.rows.map((r, i) => {
             const w = worked(r);
             return (
@@ -512,7 +547,7 @@ function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots
 
 /** Today's last contacts, under "Your frequency". */
 function Contacts({ list, open, onToggle, onLog }: { list: api.Contact[]; open: boolean; onToggle: () => void; onLog: () => void }) {
-  const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+  const hhmm = localHm;
   return (
     <div className="contacts">
       <header>
@@ -547,13 +582,13 @@ function Bars({ snr }: { snr: number }) {
   );
 }
 
-function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz }: { open: boolean; onToggle: () => void; level: number | null; avg: number | null; rxHz: number; onRxHz: (hz: number) => void }) {
+function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz, volume, onVolume }: { open: boolean; onToggle: () => void; level: number | null; avg: number | null; rxHz: number; onRxHz: (hz: number) => void; volume: number | null; onVolume: (v: number) => void }) {
   const pct = (db: number) => `${(Math.min(db, LEVEL_MAX) / LEVEL_MAX) * 100}%`;
   const hint = level === null ? "none" : level < LEVEL_LOW ? "low" : level > LEVEL_HIGH ? "high" : "good";
   return (
     <aside className={`drawer left${open ? "" : " closed"}`}>
       <div className="drawer-body">
-        <div className="lv">
+        <div className={`lv${volume !== null ? " two" : ""}`}>
           <h3>{t("rx.title")}</h3>
           <div className="gauge">
             <div className="meterv">
@@ -564,8 +599,11 @@ function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz }: { open: boole
               <i className="tri ideal" style={{ bottom: pct(LEVEL_IDEAL) }} title={t("rx.ideal", { db: LEVEL_IDEAL })} />
               {avg !== null && <i className="tri avg" style={{ bottom: pct(avg) }} title={t("rx.avg", { db: Math.round(avg) })} />}
             </div>
+            {/* the sound card's own capture volume, next to the level it gives */}
+            {volume !== null && <VSlider value={Math.min(100, volume)} onChange={onVolume} label={t("rx.volume")} />}
           </div>
           <span className="val">{level === null ? "--" : Math.round(level)} dB</span>
+          {volume !== null && <span className="vol" title={t("rx.volume")}>{t("rx.volShort", { v: volume })}</span>}
           <span className={`hint ${hint === "good" ? "ok" : "bad"}`}>{t(`rx.${hint}`)}</span>
           <HzField label={t("tune.rx")} value={rxHz} onChange={onRxHz} />
         </div>

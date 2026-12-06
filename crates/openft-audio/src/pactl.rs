@@ -1,6 +1,9 @@
 //! Which USB socket each sound card is on, from `pactl list sources|sinks`
 //! (PulseAudio, or PipeWire's pulse server). Without pactl the lists still
 //! work, only without USB sockets.
+//!
+//! Also the capture volume of an input, the one pavucontrol shows: openft can
+//! set it so the level is right where the sound enters the card.
 
 use std::collections::HashMap;
 
@@ -43,6 +46,51 @@ pub fn usb_keys(_output: bool) -> HashMap<String, String> {
     HashMap::new()
 }
 
+/// The first volume in percent of `pactl get-source-volume` ("... / 62% / ...").
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn parse_volume(text: &str) -> Option<u32> {
+    text.split('/')
+        .map(str::trim)
+        .find_map(|part| part.strip_suffix('%')?.trim().parse().ok())
+}
+
+/// Capture volume of a sound-server input, in percent; None without pactl.
+#[cfg(target_os = "linux")]
+pub fn source_volume(name: &str) -> Option<u32> {
+    let out = std::process::Command::new("pactl")
+        .args(["get-source-volume", name])
+        .env("LC_ALL", "C")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    parse_volume(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn source_volume(_name: &str) -> Option<u32> {
+    None
+}
+
+/// Sets the capture volume of a sound-server input, in percent (all channels).
+#[cfg(target_os = "linux")]
+pub fn set_source_volume(name: &str, percent: u32) -> Result<(), String> {
+    let out = std::process::Command::new("pactl")
+        .args(["set-source-volume", name, &format!("{}%", percent.min(150))])
+        .env("LC_ALL", "C")
+        .output()
+        .map_err(|e| format!("pactl: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn set_source_volume(_name: &str, _percent: u32) -> Result<(), String> {
+    Err("the input volume can only be set with PulseAudio or PipeWire".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +112,18 @@ mod tests {
     fn garbage_or_empty_text_is_an_empty_map() {
         assert!(parse_list("").is_empty());
         assert!(parse_list("pactl: command not found").is_empty());
+    }
+
+    #[test]
+    fn reads_the_percent_of_any_channel_layout() {
+        assert_eq!(
+            parse_volume("Volume: mono: 65536 / 100% / 0,00 dB\n        balance 0,00\n"),
+            Some(100)
+        );
+        assert_eq!(
+            parse_volume("Volume: front-left: 40632 /  62% / -12.46 dB,   front-right: 40632 /  62% / -12.46 dB\n"),
+            Some(62)
+        );
+        assert_eq!(parse_volume("Failure: No such entity"), None);
     }
 }

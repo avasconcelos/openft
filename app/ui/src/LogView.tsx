@@ -7,6 +7,7 @@ import { getLang, t, type Key } from "./i18n";
 import { applyFilters, choices, keyOf, NO_FILTERS, sortBy, type Filters, type Period, type SortKey } from "./logbook";
 import { Menu, Select } from "./Menu";
 import { humanError } from "./errors";
+import { fromLocal, localDay, localHm } from "./localtime";
 
 const COLUMNS: [SortKey | null, Key | null][] = [
   ["startMs", "lv.col.when"], ["call", "lv.col.call"], ["country", "lv.col.country"], ["grid", "lv.col.grid"],
@@ -17,8 +18,8 @@ const PERIODS: [Period, Key][] = [["all", "lv.p.all"], ["today", "lv.p.today"], 
 const ROW = 34;
 const EXTRA_ROWS = 10;
 
-const date = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const time = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+const date = localDay;
+const time = localHm;
 const show = (ms: number) => `${getLang() === "en" ? date(ms) : date(ms).split("-").reverse().join("/")} ${time(ms)}`;
 
 const adifFilter = [{ name: "ADIF", extensions: ["adi", "adif", "ADI", "ADIF"] }];
@@ -324,7 +325,7 @@ function EditRow({ contact, onSave, onCancel }: { contact: api.Contact; onSave: 
   const set = (k: keyof api.Contact) => (e: React.ChangeEvent<HTMLInputElement>) => setC({ ...c, [k]: e.target.value });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const start = Date.parse(`${day}T${hm}:00Z`);
+    const start = fromLocal(day, hm);
     if (Number.isNaN(start)) return;
     const length = contact.endMs - contact.startMs;
     onSave({ ...c, call: c.call.trim().toUpperCase(), grid: c.grid?.trim().toUpperCase() || null, startMs: start, endMs: start + length });

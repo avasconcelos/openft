@@ -9,6 +9,7 @@ import { copyText, ReportBox } from "./Report";
 import { Select, type Opt } from "./Menu";
 import { TxTest } from "./TxTest";
 import { KITS, kitFor, levelWord, radioFrom, stepsFor, type Draft, type Step } from "./wizard-steps";
+import { useInputVolume } from "./input-volume";
 
 const COMMON_BAUDS = [115200, 38400, 19200, 9600, 4800];
 const bauds = (first: number) => [...new Set([first, ...COMMON_BAUDS])];
@@ -65,6 +66,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const [ports, setPorts] = useState<api.Port[]>([]);
   /** A port or speed chosen by hand is being tested. */
   const [testing, setTesting] = useState(false);
+  const [inVol, setInVol] = useInputVolume(d.input);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".reportback") && onClose();
@@ -150,10 +152,12 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
     if (taken.length && !(await ask(t("dev.takeAll", { r: [...new Set(taken.map(([, by]) => by))].join(", ") }), { title: t("dev.takeTitle"), kind: "warning", okLabel: t("dev.takeOk"), cancelLabel: t("set.cancel") }))) return;
     log(`done ${JSON.stringify(radioFrom(d, ""))}`);
     const { id: _id, ...radio } = radioFrom(d, "");
-    onDone(radio);
+    // the levels set during the assistant become this radio's own
+    const level = Number(localStorage.getItem("openft-power"));
+    onDone({ ...radio, txLevel: Number.isFinite(level) && localStorage.getItem("openft-power") !== null ? level : null, rxVolume: inVol });
   };
   const copyReport = async () => {
-    const summary = `assistant: ${JSON.stringify(radioFrom(d, ""))}`;
+    const summary = `assistant at ${step}: ${JSON.stringify(radioFrom(d, ""))}`;
     try {
       const [text, path] = await api.diagnostics(summary);
       if (await copyText(text)) setReport(t("wz.copied"));
@@ -248,6 +252,13 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
                     onChange={chooseCard} />
                 </div>
                 <div className="bigmeter"><Meter db={levels[d.input]} /></div>
+                {inVol !== null && (
+                  <div className="txlevel">
+                    <label htmlFor="wz-invol">{t("rx.volume")}</label>
+                    <input id="wz-invol" type="range" min={0} max={100} value={Math.min(100, inVol)} onChange={(e) => setInVol(Number(e.target.value))} />
+                    <b>{inVol}%</b>
+                  </div>
+                )}
                 {levelWord(levels[d.input]) === "none" && (
                   <p className="muted">{t("wz.hear.help")}</p>
                 )}
@@ -294,22 +305,21 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
               <li className={d.output ? "ok" : "warn"}>{d.output ? "✔" : "!"} {t(d.output ? "wz.done.out" : "wz.done.noOut")}</li>
               {passed && <li className="ok">✔ {t("wz.done.tx")}</li>}
             </ul>
-            <div className="acts">
-              <button type="button" className="btn plain" onClick={copyReport}>{t("wz.report")}</button>
-              {report && <small>{report}</small>}
-            </div>
-            {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
           </section>
         )}
 
         <footer>
           <button type="button" className="btn plain link" onClick={onManual}>{t("wz.manual")}</button>
+          {/* in every step: when something gets stuck, the report can still go to whoever helps */}
+          <button type="button" className="btn plain link" onClick={copyReport}>{t("wz.report")}</button>
+          {report && <small className="muted">{report}</small>}
           <span />
           {at > 0 && <button type="button" className="btn plain" onClick={() => go(-1)}>{t("wz.back")}</button>}
           {step === "done"
             ? <button type="button" className="btn go" onClick={finish} disabled={!d.name.trim()}>{t("wz.finish")}</button>
             : <button type="button" className="btn go" onClick={() => go(1)} disabled={!canGo}>{t("wz.next")}</button>}
         </footer>
+        {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
       </div>
     </div>
   );
