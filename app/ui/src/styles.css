@@ -268,8 +268,14 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .radiopick { font-weight:600; }
 
 /* settings screen */
-.settings { position:fixed; inset:0; z-index:20; display:flex; flex-direction:column; background:var(--bg); margin:0; }
-.settings > header { display:flex; align-items:center; gap:10px; padding:12px 18px; border-bottom:1px solid var(--line); background:var(--surface); }
+/* Settings: a large centred modal, close at the top, save and cancel always at the bottom */
+.setback { position:fixed; inset:0; z-index:20; display:grid; place-items:center; background:rgba(0,0,0,.55); }
+.settings { width:min(1040px, 94vw); height:min(760px, 90vh); display:flex; flex-direction:column; background:var(--bg); margin:0; border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 48px rgba(0,0,0,.45); overflow:hidden; }
+.settings > footer { flex:none; display:flex; align-items:center; gap:10px; padding:12px 18px; border-top:1px solid var(--line); background:var(--surface); }
+.settings > footer .spacer { flex:1; }
+.settings > footer .link { border:0; background:none; color:var(--muted); text-decoration:underline; padding-left:0; }
+.settings > header .close { padding:2px 9px; }
+.settings > header { flex:none; display:flex; align-items:center; gap:10px; padding:12px 18px; border-bottom:1px solid var(--line); background:var(--surface); }
 .settings h2 { margin:0; font-size:18px; }
 .settings .err { color:var(--me); font-size:13px; }
 .settings .body { flex:1; min-height:0; display:grid; grid-template-columns:200px 1fr; }
@@ -585,3 +591,11 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .wizard .txlevel b { text-align:right; font-variant-numeric:tabular-nums; }
 .wizard .txlevel p { grid-column:1 / -1; color:var(--me); }
 .wizard .txlevel.bad b, .wizard .txlevel.bad label { color:var(--me); }
+
+/* top bar: menu on the left; the radio in use, its frequency and the mode stand out */
+.bar .radio .freq { font-size:20px; color:var(--accent); letter-spacing:.01em; }
+.pick.station { border-color:color-mix(in srgb, var(--accent) 70%, transparent); background:color-mix(in srgb, var(--accent) 16%, var(--raised)); color:var(--text); }
+.pick.station::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--accent); flex:none; }
+.seg.modes { border-color:color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.seg.modes button[aria-pressed="true"] { background:var(--accent); color:var(--bg); }
+.bar .health .pop { right:auto; left:-8px; }

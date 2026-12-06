@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { deviceLabel, takeOver, usedBy } from "./devices";
@@ -25,6 +25,8 @@ export interface Prefs {
   policy: CqPolicy;
   holdTx: boolean;
   worked: WorkedScope;
+  /** RX and TX drawers open when openft starts (the default). */
+  drawersOpen: boolean;
 }
 
 export type Tab = "station" | "radios" | "operation" | "programs" | "look";
@@ -74,12 +76,16 @@ interface Props {
   /** First run: no way back, just "Start listening". */
   firstRun: boolean;
   onSave: (s: api.Settings, p: Prefs) => Promise<void>;
+  /** Saves at once without closing (a radio made by the assistant). */
+  onKeep: (s: api.Settings) => Promise<void>;
   onCancel: () => void;
 }
 
-export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: startTab, firstRun, onSave, onCancel }: Props) {
+export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: startTab, firstRun, onSave, onKeep, onCancel }: Props) {
   const [s, setS] = useState<api.Settings>(() =>
     initial.radios.length ? initial : { ...initial, radios: [{ id: "1", name: "", input: "", output: "", rig: NO_RIG }], active: "1", share: initial.share ?? { targets: [], acceptReplies: false }, psk: initial.psk ?? { enabled: true } });
+  // what is saved, to tell whether closing would lose changes
+  const [base, setBase] = useState(() => s);
   const om = s.omlog ?? NO_OMLOG;
   const [diag, setDiag] = useState<string | null>(null);
   const [shown, setShown] = useState<{ text: string; path: string } | null>(null);
@@ -102,6 +108,13 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
   });
   const setOm = (patch: Partial<api.OmlogSettings>) => setS({ ...s, omlog: { ...om, ...patch } });
   const [prefs, setPrefs] = useState(initialPrefs);
+  const changed = JSON.stringify(s) !== JSON.stringify(base) || JSON.stringify(prefs) !== JSON.stringify(initialPrefs);
+  const close = async () => {
+    if (changed && !(await ask(t("set.discard"), { title: t("set.title"), kind: "warning", okLabel: t("set.discardOk"), cancelLabel: t("set.keepEditing") }))) return;
+    onCancel();
+  };
+  const closeRef = useRef(close);
+  closeRef.current = close;
   const [tab, setTab] = useState<Tab>(startTab);
   const [editing, setEditing] = useState(s.active || s.radios[0]?.id);
   const [inputs, setInputs] = useState<api.Input[] | null>(null);
@@ -117,7 +130,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     api.findOmIngestion().then(setIngestion).catch(() => {});
     api.findWsjtx().then((w) => setWsjtx(w && (w.callsign || w.rigModel) ? w : null)).catch(() => {});
     // Escape inside the "new radio" assistant closes only the assistant
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && !document.querySelector(".wzback, .reportback") && onCancel();
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !firstRun && !document.querySelector(".wzback, .reportback") && closeRef.current();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -161,9 +174,19 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     radios = takeOver(radios, id, "rx", r.input);
     radios = takeOver(radios, id, "tx", r.output);
     if (r.rig.port) radios = takeOver(radios, id, "cat", r.rig.port);
-    setS({ ...s, radios });
+    setS({ ...s, radios, active: s.active || id });
     setEditing(id);
     setWizard(false);
+    // saved at once: closing Settings must not lose what the assistant made
+    if (!firstRun) {
+      let kept = [...base.radios, { ...r, id }];
+      kept = takeOver(kept, id, "rx", r.input);
+      kept = takeOver(kept, id, "tx", r.output);
+      if (r.rig.port) kept = takeOver(kept, id, "cat", r.rig.port);
+      const next = { ...base, radios: kept, active: base.active || id };
+      setBase(next);
+      onKeep(next).catch((e) => setError(humanError(e)));
+    }
   };
   const remove = () => {
     const rest = s.radios.filter((r) => r.id !== radio.id);
@@ -194,16 +217,12 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
   };
 
   return (
-    <form className="settings" onSubmit={submit} role="dialog" aria-label={t("set.title")}>
+    <div className="setback">
+    <form className="settings" onSubmit={submit} role="dialog" aria-modal="true" aria-label={t("set.title")}>
       <header>
         <h2>{firstRun ? t("set.welcome") : t("set.title")}</h2>
         <div className="spacer" />
-        {error && <span className="err">{error}</span>}
-        {diag && <span className="diag-msg">{diag}</span>}
-        <button type="button" className="btn plain" onClick={copyDiag}>{t("set.diag")}</button>
-        {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
-        {!firstRun && <button type="button" className="btn plain" onClick={onCancel}>{t("set.cancel")}</button>}
-        <button className="btn go" disabled={!ready}>{firstRun ? t("set.start") : t("set.save")}</button>
+        {!firstRun && <button type="button" className="btn plain close" aria-label={t("set.close")} title={t("set.close")} onClick={close}>✕</button>}
       </header>
       <div className="body">
         <nav>
@@ -359,11 +378,22 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                 </div>
                 <small>{t("set.modeHint")}</small>
               </div>
+              <label className="check"><input type="checkbox" checked={prefs.drawersOpen} onChange={(e) => setPrefs({ ...prefs, drawersOpen: e.target.checked })} /> {t("set.drawersOpen")}</label>
             </section>
           )}
         </div>
       </div>
+      <footer>
+        <button type="button" className="btn plain link" onClick={copyDiag}>{t("set.diag")}</button>
+        {diag && <span className="diag-msg">{diag}</span>}
+        <span className="spacer" />
+        {error && <span className="err">{error}</span>}
+        {!firstRun && <button type="button" className="btn plain" onClick={close}>{t("set.cancel")}</button>}
+        <button className="btn go" disabled={!ready}>{firstRun ? t("set.start") : t("set.save")}</button>
+      </footer>
+      {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
     </form>
+    </div>
   );
 }
 
