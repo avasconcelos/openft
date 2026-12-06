@@ -1,6 +1,8 @@
 //! openft desktop app: Tauri shell around the receive pipeline.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod log;
+mod rig;
 mod session;
 mod settings;
 mod tx;
@@ -32,6 +34,7 @@ struct Transmitter {
 struct AppState {
     listening: Mutex<Option<Listening>>,
     transmitter: Mutex<Option<Transmitter>>,
+    rig: Mutex<Option<rig::RigConn>>,
 }
 
 #[derive(Serialize)]
@@ -45,29 +48,23 @@ struct InputOut {
 struct ClockOut {
     /// None when the clock could not be checked.
     ok: Option<bool>,
-    text: String,
+    /// Seconds the computer clock is off (positive = behind).
+    offset_s: Option<f64>,
 }
 
 fn clock_out(status: &ClockStatus) -> ClockOut {
     match status {
-        ClockStatus::Good { .. } => ClockOut {
+        ClockStatus::Good { offset_s } => ClockOut {
             ok: Some(true),
-            text: "Relógio certo".into(),
+            offset_s: Some(*offset_s),
         },
-        ClockStatus::Off { offset_s } => {
-            let dir = if *offset_s > 0.0 {
-                "atrasado"
-            } else {
-                "adiantado"
-            };
-            ClockOut {
-                ok: Some(false),
-                text: format!("Relógio {dir} {:.1} s", offset_s.abs()),
-            }
-        }
+        ClockStatus::Off { offset_s } => ClockOut {
+            ok: Some(false),
+            offset_s: Some(*offset_s),
+        },
         ClockStatus::Unknown(_) => ClockOut {
             ok: None,
-            text: "Relógio não conferido".into(),
+            offset_s: None,
         },
     }
 }
@@ -123,6 +120,13 @@ fn open_output(
     Ok(())
 }
 
+/// Closes the output to the radio (a radio without TX audio). Stops any transmission.
+#[tauri::command]
+fn close_output(state: State<AppState>) -> Result<(), String> {
+    *state.transmitter.lock().map_err(|e| e.to_string())? = None;
+    Ok(())
+}
+
 fn with_tx<T>(state: &State<AppState>, f: impl FnOnce(&Transmitter) -> T) -> Result<T, String> {
     let slot = state.transmitter.lock().map_err(|e| e.to_string())?;
     slot.as_ref()
@@ -162,6 +166,136 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     settings::save(&settings_path(&app)?, &settings).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+struct ModelOut {
+    id: u32,
+    maker: String,
+    name: String,
+}
+
+/// Radio models Hamlib knows.
+#[tauri::command]
+fn rig_models() -> Result<Vec<ModelOut>, String> {
+    let list = openft_rig::models().map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|m| ModelOut {
+            id: m.id,
+            maker: m.maker,
+            name: m.name,
+        })
+        .collect())
+}
+
+#[derive(Serialize)]
+struct PortOut {
+    path: String,
+    name: String,
+}
+
+/// Serial ports a radio can be on.
+#[tauri::command]
+fn rig_ports() -> Vec<PortOut> {
+    openft_rig::ports()
+        .into_iter()
+        .map(|p| PortOut {
+            path: p.path,
+            name: p.name,
+        })
+        .collect()
+}
+
+/// Connects to the radio (closing any earlier connection) and returns its
+/// first reading. Model 0 just disconnects.
+#[tauri::command]
+fn rig_connect(
+    app: AppHandle,
+    state: State<AppState>,
+    rig: rig::RigSettings,
+) -> Result<Option<rig::RigEvent>, String> {
+    let mut slot = state.rig.lock().map_err(|e| e.to_string())?;
+    *slot = None; // frees the serial port first
+    if rig.model == 0 {
+        return Ok(None);
+    }
+    let emit = Arc::new(move |e: rig::RigEvent| {
+        let _ = app.emit("rig", e);
+    });
+    let (conn, first) = rig::RigConn::open(&rig, emit).map_err(|e| e.to_string())?;
+    *slot = Some(conn);
+    Ok(Some(first))
+}
+
+/// Tunes the radio. Does not transmit.
+#[tauri::command]
+fn rig_set_freq(state: State<AppState>, hz: u64) -> Result<(), String> {
+    let slot = state.rig.lock().map_err(|e| e.to_string())?;
+    let conn = slot.as_ref().ok_or("O rádio não está conectado")?;
+    conn.set_frequency(hz).map_err(|e| e.to_string())
+}
+
+fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("log.adi"))
+        .map_err(|e| e.to_string())
+}
+
+/// Adds a finished contact to the log; returns it with its country filled in.
+#[tauri::command]
+fn log_contact(app: AppHandle, mut contact: log::Contact) -> Result<log::Contact, String> {
+    if let Some(c) = openft_core::country_of(&contact.call) {
+        contact.country = Some(c.name.clone());
+        contact.flag = c.flag.clone();
+    }
+    log::append(&log_path(&app)?, &contact).map_err(|e| e.to_string())?;
+    Ok(contact)
+}
+
+/// Every logged contact, oldest first.
+#[tauri::command]
+fn get_log(app: AppHandle) -> Result<Vec<log::Contact>, String> {
+    log::read(&log_path(&app)?).map_err(|e| e.to_string())
+}
+
+/// Replaces the whole log (after an edit or delete); returns it as saved.
+#[tauri::command]
+fn save_log(app: AppHandle, contacts: Vec<log::Contact>) -> Result<Vec<log::Contact>, String> {
+    let contacts: Vec<_> = contacts.into_iter().map(log::with_country).collect();
+    log::write_all(&log_path(&app)?, &contacts).map_err(|e| e.to_string())?;
+    Ok(contacts)
+}
+
+#[derive(Serialize)]
+struct Imported {
+    added: usize,
+    skipped: usize,
+}
+
+/// Adds the contacts of the ADIF file at `path` that are not logged yet.
+#[tauri::command]
+fn import_log(app: AppHandle, path: PathBuf) -> Result<Imported, String> {
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&bytes);
+    let (added, skipped) = log::import(&log_path(&app)?, &text).map_err(|e| e.to_string())?;
+    if added + skipped == 0 {
+        return Err("Não achei contatos nesse arquivo. Ele é um ADIF (.adi)?".into());
+    }
+    Ok(Imported { added, skipped })
+}
+
+/// Copies the log to `path` (chosen by the user).
+#[tauri::command]
+fn export_log(app: AppHandle, path: PathBuf) -> Result<usize, String> {
+    let from = log_path(&app)?;
+    let n = log::read(&from).map_err(|e| e.to_string())?.len();
+    if n == 0 {
+        return Err("Ainda não há contatos no log".into());
+    }
+    std::fs::copy(&from, &path).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
 /// Starts (or restarts) listening on `input`.
 #[tauri::command]
 fn start_listening(app: AppHandle, state: State<AppState>, input: String) -> Result<(), String> {
@@ -191,6 +325,7 @@ fn start_listening(app: AppHandle, state: State<AppState>, input: String) -> Res
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             list_inputs,
@@ -199,10 +334,20 @@ fn main() {
             save_settings,
             start_listening,
             open_output,
+            close_output,
             tx_start,
             tx_update,
             tx_halt,
-            tx_gain
+            tx_gain,
+            log_contact,
+            get_log,
+            export_log,
+            save_log,
+            import_log,
+            rig_models,
+            rig_ports,
+            rig_connect,
+            rig_set_freq
         ])
         .run(tauri::generate_context!())
         .expect("error while running openft");

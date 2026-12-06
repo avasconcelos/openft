@@ -5,6 +5,10 @@ export interface Decode {
   dt: number;
   freq: number;
   message: string;
+  /** Country of the sender (cty.dat name). */
+  country?: string | null;
+  /** Its flag code (flag-icons), e.g. "br". */
+  flag?: string | null;
 }
 
 export interface Slot {

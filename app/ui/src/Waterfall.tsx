@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type { Row } from "./history";
 import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall-math";
@@ -74,7 +75,7 @@ export function Waterfall({ subscribe, theme, colors, rxHz, txHz, markers, onPic
 
   return (
     <div className="wf-wrap">
-      <canvas className="wf" ref={canvas} onPointerDown={pick} aria-label="Waterfall: clique escolhe a frequência de recepção, Shift+clique a de transmissão" />
+      <canvas className="wf" ref={canvas} onPointerDown={pick} aria-label={t("wf.label")} />
       {markers.map((m) => (
         <button key={m.info.call! + m.freq} className={`marker k-${m.info.kind}`} style={{ left: xOf(m.freq, width) }} onClick={() => onMarker(m.info.call!)}>
           {m.info.call}
@@ -82,7 +83,7 @@ export function Waterfall({ subscribe, theme, colors, rxHz, txHz, markers, onPic
       ))}
       <div className="fline rx" style={{ left: xOf(rxHz, width) }} />
       <div className="fline tx" style={{ left: xOf(txHz, width) }} />
-      <div className="clock" title="Segundos até o próximo período">
+      <div className="clock" title={t("wf.clock")}>
         <svg viewBox="0 0 36 36">
           <circle cx="18" cy="18" r="15" fill="none" stroke="var(--line)" strokeWidth="3" />
           <circle cx="18" cy="18" r="15" fill="none" stroke="var(--accent)" strokeWidth="3" strokeDasharray="94.25" strokeDashoffset={(94.25 * (1 - left / SLOT_S)).toFixed(2)} />
