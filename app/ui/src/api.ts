@@ -98,6 +98,12 @@ export type RxEvent =
 export interface IngestionFound { url: string; key: string; callsign: string; grid: string }
 export const findOmIngestion = () => invoke<IngestionFound | null>("find_om_ingestion");
 export const findWsjtx = () => invoke<import("./wsjtx").WsjtxFound | null>("find_wsjtx");
+/** Another program in the way of the radio. */
+export interface Other { pid: number; name: string }
+/** Programs in the way of the radio on `port` ("" = any serial port); only lists them. */
+export const inTheWay = (port: string) => invoke<Other[]>("in_the_way", { port });
+/** Closes what is in the way of the radio on `port`. */
+export const clearWay = (port: string) => invoke<Other[]>("clear_way", { port });
 export const listInputs = () => invoke<Input[]>("list_inputs");
 /** The card's capture volume in percent; null when openft cannot set it. */
 export const inputVolume = (id: string) => invoke<number | null>("input_volume", { id });

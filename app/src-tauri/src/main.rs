@@ -6,6 +6,7 @@ mod detect;
 mod diag;
 mod log;
 mod omlog;
+mod others;
 mod psk;
 mod rig;
 mod session;
@@ -513,6 +514,33 @@ fn rig_ports() -> Vec<PortOut> {
 
 /// Connects to the radio (closing any earlier connection) and returns its
 /// first reading. Model 0 just disconnects.
+/// Programs in the way of the radio on `port` ("" = any serial port), and
+/// om-ingestion. Only lists them.
+#[tauri::command]
+async fn in_the_way(port: String) -> Vec<others::Other> {
+    tauri::async_runtime::spawn_blocking(move || others::in_the_way(&port))
+        .await
+        .unwrap_or_default()
+}
+
+/// Closes what is in the way of the radio on `port`, once the person agreed.
+#[tauri::command]
+async fn clear_way(port: String) -> Vec<others::Other> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let list = others::in_the_way(&port);
+        if !list.is_empty() {
+            applog::line(
+                "rig",
+                &format!("closing what is in the way of the radio: {list:?}"),
+            );
+            others::stop(&list);
+        }
+        list
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[tauri::command]
 fn rig_connect(
     app: AppHandle,
@@ -953,6 +981,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             list_inputs,
+            in_the_way,
+            clear_way,
             input_volume,
             set_input_volume,
             list_outputs,

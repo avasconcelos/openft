@@ -22,6 +22,7 @@ import { humanError, knownError } from "./errors";
 import { localHm, localHms } from "./localtime";
 import { useInputVolume } from "./input-volume";
 import { VSlider } from "./VSlider";
+import { clearRadioWay } from "./radio-way";
 
 const FILTERS: [Filter, Key][] = [["all", "filter.all"], ["cq", "filter.cq"], ["me", "filter.me"], ["new", "filter.new"]];
 /** Good input level range, WSJT-X scale (dB). */
@@ -202,7 +203,9 @@ export function App() {
     await api.startListening(r.input, modeRef.current).catch((err) => setLost(humanError(err)));
     if (r.output) await api.openOutput(r.output, level / 100).catch((err) => setTxError(humanError(err)));
     else await api.closeOutput();
-    if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
+    // another program holding the radio is closed first, with the person's OK
+    if (r.rig.model && !(await clearRadioWay(r.rig.port))) setRadio({ kind: "lost", reason: t("way.declined") });
+    else if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
     else api.rigConnect(NO_RIG).catch(() => {});
   }, []);
 
