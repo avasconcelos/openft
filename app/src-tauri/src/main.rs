@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod log;
+mod psk;
 mod rig;
 mod session;
 mod settings;
@@ -38,9 +39,13 @@ struct AppState {
     rig: Mutex<Option<rig::RigConn>>,
     /// Other programs (WSJT-X protocol); set up when the app starts.
     share: Mutex<Option<Arc<share::Share>>>,
+    psk: Mutex<Option<Arc<psk::Psk>>>,
 }
 
 impl AppState {
+    fn psk(&self) -> Option<Arc<psk::Psk>> {
+        self.psk.lock().ok()?.clone()
+    }
     fn share(&self) -> Option<Arc<share::Share>> {
         self.share.lock().ok()?.clone()
     }
@@ -193,6 +198,9 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
     if let Some(s) = state.share() {
         s.configure(&settings.share, &settings.callsign);
     }
+    if let Some(p) = state.psk() {
+        p.configure(&settings.psk, &settings.callsign, &settings.grid);
+    }
     Ok(())
 }
 
@@ -217,6 +225,9 @@ struct StatusIn {
 
 #[tauri::command]
 fn share_status(state: State<AppState>, status: StatusIn) {
+    if let Some(p) = state.psk() {
+        p.set_dial(status.dial_hz);
+    }
     if let Some(s) = state.share() {
         let tr_period_s = if status.mode == "FT4" { 7 } else { 15 };
         s.send(&openft_wsjtx::Message::Status(openft_wsjtx::Status {
@@ -441,6 +452,7 @@ fn start_listening(
     let stop2 = stop.clone();
     let app2 = app.clone();
     let shared = state.share();
+    let psk = state.psk();
     let thread = std::thread::spawn(move || {
         let emit = Arc::new(move |e: session::Event| {
             if let (
@@ -451,6 +463,15 @@ fn start_listening(
             ) = (&shared, &e)
             {
                 s.send_decodes(*start_ms, decodes, mode);
+            }
+            if let (
+                Some(p),
+                session::Event::Slot {
+                    start_ms, decodes, ..
+                },
+            ) = (&psk, &e)
+            {
+                p.add(*start_ms, decodes, mode);
             }
             let _ = app2.emit("rx", e);
         });
@@ -481,6 +502,16 @@ fn main() {
                     s.configure(&cfg.share, &cfg.callsign);
                 }
                 *app.state::<AppState>().share.lock().unwrap() = Some(Arc::new(s));
+            }
+            let handle = app.handle().clone();
+            if let Ok(p) = psk::Psk::start(move |st| {
+                let _ = handle.emit("psk", st);
+            }) {
+                if let Ok(path) = settings_path(app.handle()) {
+                    let cfg = settings::load(&path);
+                    p.configure(&cfg.psk, &cfg.callsign, &cfg.grid);
+                }
+                *app.state::<AppState>().psk.lock().unwrap() = Some(Arc::new(p));
             }
             Ok(())
         })

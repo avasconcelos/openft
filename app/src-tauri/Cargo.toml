@@ -20,6 +20,7 @@ openft-audio.workspace = true
 openft-clock.workspace = true
 openft-rig.workspace = true
 openft-wsjtx.workspace = true
+openft-pskreporter.workspace = true
 tauri.workspace = true
 serde.workspace = true
 serde_json.workspace = true

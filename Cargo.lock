@@ -2566,6 +2566,7 @@ dependencies = [
  "openft-clock",
  "openft-core",
  "openft-decoder-ft8lib",
+ "openft-pskreporter",
  "openft-rig",
  "openft-wsjtx",
  "serde",
@@ -2619,6 +2620,10 @@ dependencies = [
  "cc",
  "openft-core",
 ]
+
+[[package]]
+name = "openft-pskreporter"
+version = "0.1.0"
 
 [[package]]
 name = "openft-rig"

@@ -38,7 +38,16 @@ export const radioName = (r: api.Radio, i: number) => r.name.trim() || t("radio.
 /** A radio ready to listen: it has RX audio. */
 export const usable = (s: api.Settings) => s.radios.some((r) => r.id === s.active && r.input);
 
+/** What PSK Reporter is doing, in one line. */
+export function pskText(psk: api.PskStatus | null, s: Pick<api.Settings, "callsign" | "grid">): string {
+  if (!s.callsign.trim() || s.grid.trim().length < 4) return t("set.psk.need");
+  if (!psk) return t("set.psk.waiting");
+  return t("set.psk.sent", { n: psk.sent, min: Math.max(0, Math.round((Date.now() - psk.lastMs) / 60000)) });
+}
+
 interface Props {
+  /** Last PSK Reporter send, if any. */
+  psk: api.PskStatus | null;
   initial: api.Settings;
   prefs: Prefs;
   tab: Tab;
@@ -48,9 +57,9 @@ interface Props {
   onCancel: () => void;
 }
 
-export function SettingsScreen({ initial, prefs: initialPrefs, tab: startTab, firstRun, onSave, onCancel }: Props) {
+export function SettingsScreen({ psk, initial, prefs: initialPrefs, tab: startTab, firstRun, onSave, onCancel }: Props) {
   const [s, setS] = useState<api.Settings>(() =>
-    initial.radios.length ? initial : { ...initial, radios: [{ id: "1", name: "", input: "", output: "", rig: NO_RIG }], active: "1", share: initial.share ?? { targets: [], acceptReplies: false } });
+    initial.radios.length ? initial : { ...initial, radios: [{ id: "1", name: "", input: "", output: "", rig: NO_RIG }], active: "1", share: initial.share ?? { targets: [], acceptReplies: false }, psk: initial.psk ?? { enabled: true } });
   const [prefs, setPrefs] = useState(initialPrefs);
   const [tab, setTab] = useState<Tab>(startTab);
   const [editing, setEditing] = useState(s.active || s.radios[0]?.id);
@@ -203,6 +212,12 @@ export function SettingsScreen({ initial, prefs: initialPrefs, tab: startTab, fi
               <small>{t("set.prog.portHint")}</small>
               <label className="check"><input type="checkbox" checked={s.share.acceptReplies} onChange={(e) => setShare({ ...s.share, acceptReplies: e.target.checked })} /> {t("set.prog.accept")}</label>
               <small>{t("set.prog.acceptHint")}</small>
+              <div className="psk-box">
+                <h3>PSK Reporter</h3>
+                <label className="check"><input type="checkbox" checked={s.psk.enabled} onChange={(e) => setS({ ...s, psk: { enabled: e.target.checked } })} /> {t("set.psk.on")}</label>
+                <small>{t("set.psk.hint")}</small>
+                {s.psk.enabled && <small className="psk-state">{pskText(psk, s)}</small>}
+              </div>
             </section>
           )}
           {tab === "look" && (

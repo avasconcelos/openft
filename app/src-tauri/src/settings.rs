@@ -31,6 +31,8 @@ pub struct Settings {
     pub active: String,
     /// Other programs openft sends to (WSJT-X protocol).
     pub share: crate::share::ShareSettings,
+    /// Reporting heard stations to PSK Reporter.
+    pub psk: crate::psk::PskSettings,
     // Before radio profiles there was a single radio: read only, to migrate.
     #[serde(skip_serializing)]
     input: String,
