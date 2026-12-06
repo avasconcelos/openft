@@ -2,8 +2,7 @@
 
 A modern, easy FT8/FT4 client for amateur radio. openft aims to make weak-signal operating friendly: readable decodes, a guided contact flow, and setup in plain words, without giving up what experienced operators need.
 
-<!-- Screenshot: add assets/screenshot.png and uncomment the line below. -->
-<!-- ![openft: waterfall, decodes and the contact in progress](assets/screenshot.png) -->
+![openft: waterfall, decodes and the contact in progress](assets/screenshot.png)
 
 > **Status:** early development. There is a package for Debian, Ubuntu and their relatives; on other systems you build it from source. It is used on the air with a Xiegu G90 and a Yaesu FT-897D.
 
