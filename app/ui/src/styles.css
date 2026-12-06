@@ -245,7 +245,13 @@ input.vert:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 3px color-mix(
 .logview .muted { color:var(--muted); font-size:12px; }
 .logview .acts { text-align:right; color:var(--muted); font-size:13px; }
 .logview .acts button { background:none; border:1px solid transparent; border-radius:6px; padding:1px 8px; margin-left:4px; color:var(--muted); cursor:pointer; font-size:13px; }
-.logview tr:not(:hover):not(.editing) .acts button:not(.danger) { visibility:hidden; }
+.logview td.acts { display:table-cell; }
+.logview .acts button.icon { position:relative; display:inline-grid; place-items:center; width:28px; height:26px; padding:0; vertical-align:middle; }
+.logview .acts button.icon:hover { color:var(--accent); background:var(--raised); }
+/* menu-style tooltip, to the left so the table never clips it */
+[data-tip]::after { content:attr(data-tip); position:absolute; right:calc(100% + 8px); top:50%; transform:translate(4px,-50%); white-space:nowrap; padding:5px 10px; background:var(--raised); color:var(--text); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.35); font:13px "Atkinson Hyperlegible", sans-serif; opacity:0; pointer-events:none; transition:opacity .12s, transform .12s; z-index:5; }
+[data-tip]:hover::after, [data-tip]:focus-visible::after { opacity:1; transform:translate(0,-50%); }
+@media (prefers-reduced-motion: reduce) { [data-tip]::after { transition:none; } }
 .logview .acts button:hover { color:var(--text); border-color:var(--line); }
 .logview .acts .danger { color:var(--me); border-color:var(--me); }
 .logview .acts .primary { color:var(--text); border-color:var(--accent); }
