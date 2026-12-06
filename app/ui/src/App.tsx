@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
-import { BANDS, bandOf, dialOf, formatHz, isToday } from "./bands";
+import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
 import { countryName } from "./country";
 import { parse } from "./message";
 import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
@@ -73,6 +73,9 @@ export function App() {
   // "Your frequency" shows only what came after its last Clear
   const [mineSince, setMineSince] = useState(0);
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
+  const [mode, setMode] = useState<FtMode>(() => (stored("mode", "FT8") === "FT4" ? "FT4" : "FT8"));
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   /** The whole log; null until it has loaded. */
   const [contacts, setContacts] = useState<api.Contact[] | null>(null);
   const [logOpen, setLogOpen] = useState(false);
@@ -90,10 +93,23 @@ export function App() {
   const active = settings?.radios.find((r) => r.id === settings.active) ?? null;
   const tuned = radio?.kind === "state" ? radio : null;
   const onBand = tuned ? bandOf(tuned.freqHz) ?? "" : radioBand;
-  const dialHz = tuned ? tuned.freqHz : dialOf(radioBand);
-  const chooseBand = (b: string) => {
+  const dialHz = tuned ? tuned.freqHz : dialOf(radioBand, mode);
+  const tune = (b: string, m: FtMode) => {
     if (!active?.rig.model) return setRadioBand(b);
-    api.rigSetFreq(dialOf(b)).catch((err) => setTxError(t("radio.bandFailed", { err: String(err) })));
+    const hz = dialOf(b, m);
+    if (hz) api.rigSetFreq(hz).catch((err) => setTxError(t("radio.bandFailed", { err: String(err) })));
+  };
+  const chooseBand = (b: string) => tune(b, mode);
+  /** FT8 or FT4: stops any transmission, listens in the new slots and moves to its frequency. */
+  const chooseMode = (m: FtMode) => {
+    if (m === mode) return;
+    api.txHalt().catch(() => {});
+    setQso(null);
+    setHistory([]);
+    setMode(m);
+    if (active) api.startListening(active.input, m).catch((err) => setLost(String(err)));
+    const b = onBand || radioBand;
+    if (dialOf(b, m)) tune(b, m);
   };
   // a contact ended: stop, and log it when reports went both ways
   const finish = (q: Qso) => {
@@ -103,7 +119,7 @@ export function App() {
     if (!q.dx || !q.rcvd || !settings) return;
     const now = Date.now();
     api.logContact({
-      call: q.dx, grid: q.grid ?? null, band: onBand, freqHz: dialHz + q.freq, mode: "FT8",
+      call: q.dx, grid: q.grid ?? null, band: onBand, freqHz: dialHz + q.freq, mode,
       rstSent: q.report, rstRcvd: q.rcvd, startMs: q.startMs ?? now, endMs: now,
       myCall: settings.callsign, myGrid: settings.grid,
     }).then((c) => setContacts((l) => [...(l ?? []), c])).catch((err) => setTxError(t("log.saveFailed", { err: String(err) })));
@@ -122,7 +138,8 @@ export function App() {
     localStorage.setItem("openft-rx", String(rxHz));
     localStorage.setItem("openft-tx", String(txHz));
     localStorage.setItem("openft-band", radioBand);
-  }, [drawer, outOpen, rxHz, txHz, power, radioBand, contactsOpen]);
+    localStorage.setItem("openft-mode", mode);
+  }, [drawer, outOpen, rxHz, txHz, power, radioBand, contactsOpen, mode]);
 
   /** Listens to, feeds and controls radio `r` (stopping any transmission first). */
   const connectRadio = useCallback(async (r: api.Radio | null) => {
@@ -133,7 +150,7 @@ export function App() {
     setLevels([]);
     setRadio(null);
     if (!r) return;
-    await api.startListening(r.input).catch((err) => setLost(String(err)));
+    await api.startListening(r.input, modeRef.current).catch((err) => setLost(String(err)));
     if (r.output) await api.openOutput(r.output, Number(stored("power", "100")) / 100).catch((err) => setTxError(String(err)));
     else await api.closeOutput();
     if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: String(err) }));
@@ -191,9 +208,9 @@ export function App() {
   const logIndex = useMemo(() => (contacts ? indexLog(contacts) : null), [contacts]);
   const workedOf = useCallback((r: Row): Worked | null => {
     if (!logIndex || r.tx) return null;
-    const w = workedState(logIndex, r.info.call, r.country, onBand, "FT8", prefs.worked);
+    const w = workedState(logIndex, r.info.call, r.country, onBand, mode, prefs.worked);
     return w && { state: w.state, tip: workedTip(w, r.country ? countryName(r.country, r.flag) : "") };
-  }, [logIndex, onBand, prefs.worked]);
+  }, [logIndex, onBand, mode, prefs.worked]);
   const band = useMemo(() => visible(history, filter, myCall, 0, (r) => workedOf(r)?.state === "country"), [history, filter, myCall, workedOf]);
   const mine = useMemo(() => withSent(visible(history, "rx", myCall, rxHz), txLog, myCall).filter((s) => s.startMs >= mineSince).slice(-16), [history, myCall, rxHz, txLog, mineSince]);
   const markers = useMemo(() => (history.length ? visible(history.slice(-1), "all", myCall)[0]?.rows.filter((r) => r.info.call) ?? [] : []), [history, myCall]);
@@ -226,17 +243,18 @@ export function App() {
     setTxError(null);
     setLastDone(null);
     setQso({ ...q, startMs: q.startMs ?? Date.now() });
-    api.txStart(message(q, me), q.freq, q.even).catch((err) => {
+    api.txStart(message(q, me), q.freq, q.even, mode).catch((err) => {
       setTxError(String(err));
       setQso(null);
     });
   };
   const callCqNow = () => {
-    const nextSlot = (Math.floor(Date.now() / 15_000) + 1) * 15_000;
-    startTx(callCq(txHz, isEvenSlot(nextSlot)));
+    const len = slotMsOf(mode);
+    const nextSlot = (Math.floor(Date.now() / len) + 1) * len;
+    startTx(callCq(txHz, isEvenSlot(nextSlot, mode)));
   };
   const reply = (r: Row) => {
-    const q = replyTo(r, me);
+    const q = replyTo(r, me, mode);
     if (!q || q.done) return;
     setSelected(r.info.call); // a double click toggled it off and on; keep it on
     const freq = holdTx ? txHz : Math.round(r.freq);
@@ -262,11 +280,11 @@ export function App() {
   // and what openft is doing, for them
   useEffect(() => {
     api.shareStatus({
-      dialHz, dxCall: qso?.dx ?? "", dxGrid: qso?.grid ?? "", report: qso?.report ?? "",
+      dialHz, mode, dxCall: qso?.dx ?? "", dxGrid: qso?.grid ?? "", report: qso?.report ?? "",
       txEnabled: !!qso, transmitting: !!onAir, rxHz, txHz, myCall, myGrid: settings?.grid ?? "",
       txMessage: onAir ?? (qso ? message(qso, me) : ""), radio: active?.name ?? "",
     }).catch(() => {});
-  }, [dialHz, qso, onAir, rxHz, txHz, myCall, settings?.grid, active?.name, me]);
+  }, [dialHz, mode, qso, onAir, rxHz, txHz, myCall, settings?.grid, active?.name, me]);
 
   const pick = (freq: number, shift: boolean) => {
     if (shift) return setTxHz(freq);
@@ -324,15 +342,19 @@ export function App() {
           {tuned && <span className="mono freq">{formatHz(tuned.freqHz)}</span>}
           {radio?.kind === "lost" && <span className="freq">{t("radio.lost")}</span>}
           <Menu align="center" className="pick band" title={t("radio.band")}
-            label={<>{onBand || t("radio.offBand")}<span className="chev" aria-hidden>▾</span></>}
-            items={BANDS.map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand])} />
+            label={<>{onBand || t("radio.offBand")}<span className="mode">{mode}</span><span className="chev" aria-hidden>▾</span></>}
+            items={[
+              ...(["FT8", "FT4"] as const).map((m): Item => [m, () => chooseMode(m), m === mode]),
+              "-",
+              ...bandsFor(mode).map(([b, hz]): Item => [`${b}  ·  ${formatHz(hz)}`, () => chooseBand(b), b === onBand]),
+            ]} />
         </div>
         <div className="side end">
         <Menu label={myCall || t("menu")} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
         </div>
       </header>
 
-      <Waterfall subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
+      <Waterfall slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
         <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} />

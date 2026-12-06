@@ -7,9 +7,10 @@ import { F0, F1, freqAt, palette, PALETTES, xOf } from "./waterfall-math";
 
 /** dB above the line's noise floor that maps to the strongest colour. */
 const RANGE_DB = 25;
-const SLOT_S = 15;
 
 interface Props {
+  /** Slot length, s (15 FT8, 7.5 FT4). */
+  slotS: number;
   /** Latest spectrum line is pushed here by the parent. */
   subscribe: (draw: (binHz: number, bins: number[]) => void) => () => void;
   theme: string;
@@ -24,10 +25,10 @@ interface Props {
   onMarker: (call: string) => void;
 }
 
-export function Waterfall({ subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker }: Props) {
+export function Waterfall({ slotS, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(1000);
-  const [left, setLeft] = useState(SLOT_S);
+  const [left, setLeft] = useState(slotS);
 
   useEffect(() => {
     const cv = canvas.current!;
@@ -66,9 +67,9 @@ export function Waterfall({ subscribe, theme, colors, rxHz, txHz, markers, worke
   }, [subscribe, theme, colors]);
 
   useEffect(() => {
-    const id = setInterval(() => setLeft(SLOT_S - ((Date.now() / 1000) % SLOT_S)), 250);
+    const id = setInterval(() => setLeft(slotS - ((Date.now() / 1000) % slotS)), 250);
     return () => clearInterval(id);
-  }, []);
+  }, [slotS]);
 
   const pick = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.preventDefault();
@@ -94,7 +95,7 @@ export function Waterfall({ subscribe, theme, colors, rxHz, txHz, markers, worke
       <div className="clock" title={t("wf.clock")}>
         <svg viewBox="0 0 36 36">
           <circle cx="18" cy="18" r="15" fill="none" stroke="var(--line)" strokeWidth="3" />
-          <circle cx="18" cy="18" r="15" fill="none" stroke="var(--accent)" strokeWidth="3" strokeDasharray="94.25" strokeDashoffset={(94.25 * (1 - left / SLOT_S)).toFixed(2)} />
+          <circle cx="18" cy="18" r="15" fill="none" stroke="var(--accent)" strokeWidth="3" strokeDasharray="94.25" strokeDashoffset={(94.25 * (1 - left / slotS)).toFixed(2)} />
         </svg>
         <span className="t">{Math.ceil(left)}</span>
       </div>

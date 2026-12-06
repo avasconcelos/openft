@@ -143,7 +143,12 @@ impl Share {
     }
 
     /// Sends a slot's decodes, leaving out our own transmissions.
-    pub fn send_decodes(&self, start_ms: i64, decodes: &[crate::session::DecodeOut]) {
+    pub fn send_decodes(
+        &self,
+        start_ms: i64,
+        decodes: &[crate::session::DecodeOut],
+        mode: openft_core::Mode,
+    ) {
         let own = self.own.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for d in decodes.iter().filter(|d| !sent_by(&d.message, &own)) {
             self.send(&Message::Decode(openft_wsjtx::Decode {
@@ -152,7 +157,13 @@ impl Share {
                 snr: d.snr,
                 dt: f64::from(d.dt),
                 df: d.freq.round() as u32,
-                mode: "~".into(),
+                // WSJT-X's marks: "~" FT8, "+" FT4
+                mode: if mode == openft_core::Mode::Ft4 {
+                    "+"
+                } else {
+                    "~"
+                }
+                .into(),
                 message: d.message.clone(),
                 low_confidence: false,
                 off_air: false,
@@ -471,10 +482,12 @@ mod tests {
                 d("K1ABC PY4KS -10"),
                 d("PY4KS K1ABC R-12"),
             ],
+            openft_core::Mode::Ft4,
         );
         match next(&a) {
             Message::Decode(x) => {
-                assert_eq!(x.message, "PY4KS K1ABC R-12", "only what others sent")
+                assert_eq!(x.message, "PY4KS K1ABC R-12", "only what others sent");
+                assert_eq!(x.mode, "+", "FT4");
             }
             m => panic!("{m:?}"),
         }
