@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blur, F0, F1, freqAt, level, palette, PALETTES, resample, smooth, xOf, lineTags } from "./waterfall-math";
+import { blur, F0, F1, freqAt, level, palette, PALETTES, resample, smooth, xOf, lineTags, signalHz, startAt } from "./waterfall-math";
 
 describe("waterfall", () => {
   it("maps frequency to x and back", () => {
@@ -77,14 +77,28 @@ describe("waterfall drawing", () => {
 });
 
 describe("lineTags", () => {
-  it("one tag per line when they are apart", () => {
-    expect(lineTags(1000, 2000, 1000, [0, 3000])).toEqual([
-      { which: "rx", x: xOf(1000, 1000, [0, 3000]) },
-      { which: "tx", x: xOf(2000, 1000, [0, 3000]) },
+  const span: [number, number] = [0, 3000];
+  it("one tag per line, over the middle of the signal, when they are apart", () => {
+    expect(lineTags(1000, 2000, 1000, span, 50)).toEqual([
+      { which: "rx", x: xOf(1025, 1000, span) },
+      { which: "tx", x: xOf(2025, 1000, span) },
     ]);
   });
 
   it("one RX/TX tag when the lines are on top of each other", () => {
-    expect(lineTags(1500, 1520, 1000, [0, 3000])).toEqual([{ which: "both", x: xOf(1500, 1000, [0, 3000]) }]);
+    expect(lineTags(1500, 1520, 1000, span, 50)).toEqual([{ which: "both", x: xOf(1525, 1000, span) }]);
+  });
+});
+
+describe("signal width", () => {
+  it("is 8 tones of 6.25 Hz in FT8 and 4 of 20.8 Hz in FT4", () => {
+    expect(signalHz("FT8")).toBe(50);
+    expect(signalHz("FT4")).toBeCloseTo(83.3, 1);
+  });
+
+  it("a click on the middle of a signal puts the line at its start", () => {
+    expect(startAt(1525, 50, [200, 3000])).toBe(1500);
+    expect(startAt(210, 50, [200, 3000])).toBe(200);
+    expect(startAt(2990, 50, [200, 3000])).toBe(2950);
   });
 });

@@ -1,6 +1,7 @@
 import { TxPanel } from "./TxPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
+import { signalHz } from "./waterfall-math";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
 import { countryName } from "./country";
 import { parse } from "./message";
@@ -25,6 +26,12 @@ import { Loading } from "./Loading";
 import { pickRadio, probeable } from "./radio-pick";
 import { retryDelay } from "./radio-wait";
 import { localHm, localHms } from "./localtime";
+import { follows, FOLLOW_AGAIN_MS } from "./list-follow";
+import { doubleClicks } from "./double-click";
+import { stationAt } from "./station-at";
+
+// one record of clicks for both lists and the chip: a double click is the two clicks openft saw
+const clicks = doubleClicks((line) => api.logUi(`screen ${line}`));
 import { useInputVolume } from "./input-volume";
 import { VSlider } from "./VSlider";
 import { clearRadioWay } from "./radio-way";
@@ -493,9 +500,23 @@ export function App() {
 
   /** Moves a line on the waterfall. Only the TX line sends: it moves on its own, or when a contact starts. */
   const pick = (freq: number, which: "rx" | "tx" | "both") => {
-    if (which !== "tx") setRxHz(freq);
+    if (which !== "tx") {
+      setRxHz(freq);
+      // whoever is heard there becomes the station picked; nobody there lets the old one go
+      const heard = visible(history.slice(-2), "all", myCall).flatMap((s) => s.rows);
+      setSelected(stationAt(heard, freq, signalHz(mode)));
+    }
     if (which !== "rx") setTxHz(freq);
   };
+  // the station picked, as last heard: shown under the band list while the list moves on
+  const chosen = useMemo(() => {
+    if (!selected) return null;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const row = visible([history[i]], "all", myCall)[0]?.rows.findLast((r) => r.info.call === selected);
+      if (row) return row;
+    }
+    return null;
+  }, [selected, history, myCall]);
   const choose = (r: Row) => {
     // clicking the selected station again lets it go
     if (r.info.call && r.info.call === selected) return setSelected(null);
@@ -605,7 +626,7 @@ export function App() {
         </div>
       )}
 
-      <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
+      <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} bw={signalHz(mode)} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={(call, freq) => { pick(freq, "rx"); setSelected(call); }} />
 
       <main className={advanced ? "advanced" : ""}>
         <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={setRxHz} volume={inVol} onVolume={setInVol} volFailed={volFailed} />
@@ -618,6 +639,15 @@ export function App() {
             <button className="ghost" onClick={() => setHistory([])}>{t("pane.clear")}</button>
           </header>
           <DecodeList slots={band} worked={workedOf} selected={selected} onPick={choose} onReply={reply} empty={history.length ? t("empty.filter") : t("empty.band")} />
+          {chosen && (
+            <div className="chosen" title={t("chip.hint")} onClick={() => clicks.click(chosen.info.call!, () => {})} onDoubleClick={() => clicks.double(chosen.info.call!, () => reply(chosen))}>
+              {chosen.flag ? <span className={`flag fi fi-${chosen.flag}`} /> : <span />}
+              <b className="mono">{chosen.info.call}</b>
+              <span className="mono">{chosen.snr > 0 ? "+" : ""}{chosen.snr} dB · {Math.round(chosen.freq)} Hz · {localHm(chosen.slotMs)}</span>
+              {chosen.country && <span className="where">{countryName(chosen.country, chosen.flag)}</span>}
+              <button type="button" className="ghost" aria-label={t("set.close")} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setSelected(null); }}>✕</button>
+            </div>
+          )}
         </section>
         <section className="pane">
           <header>
@@ -671,15 +701,38 @@ export function App() {
 
 type Worked = { state: WorkedState; tip: string };
 
+/** New rows come in one after another, this far apart; a busy slot is capped so it never drags on. */
+const ROW_STAGGER_MS = 45;
+const ROW_STAGGER_MAX = 20;
+
 function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots: ReturnType<typeof visible>; worked: (r: Row) => Worked | null; selected: string | null; onPick: (r: Row) => void; onReply: (r: Row) => void; empty: string }) {
   const box = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(true);
+  // the list follows new messages, except while the person reads further up (for a while)
+  const [readSince, setReadSince] = useState<number | null>(null);
+  const [unseen, setUnseen] = useState(false);
+  // while openft itself glides to the end, its scroll events are not the person reading
+  const gliding = useRef(0);
+  const toEnd = useCallback(() => {
+    gliding.current = Date.now() + 800;
+    box.current?.scrollTo({ top: box.current.scrollHeight, behavior: "smooth" });
+    setReadSince(null);
+    setUnseen(false);
+  }, []);
   useEffect(() => {
-    if (atEnd.current && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [slots]);
+    if (follows(readSince, Date.now())) toEnd();
+    else setUnseen(true);
+  }, [slots]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (readSince === null) return;
+    const id = setTimeout(toEnd, FOLLOW_AGAIN_MS - (Date.now() - readSince));
+    return () => clearTimeout(id);
+  }, [readSince, toEnd]);
   const onScroll = () => {
     const b = box.current!;
-    atEnd.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+    const atEnd = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+    if (!atEnd && Date.now() < gliding.current) return;
+    setReadSince(atEnd ? null : Date.now());
+    if (atEnd) setUnseen(false);
   };
   return (
     <div className="scroll" ref={box} onScroll={onScroll}>
@@ -690,9 +743,11 @@ function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots
           {s.rows.map((r, i) => {
             const w = worked(r);
             return (
-            <div key={`${i} ${r.message}`} className={`row${r.tx ? " sent" : ""}${w ? ` w-${w.state}` : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
+            <div key={`${i} ${r.message}`} className={`row${r.tx ? " sent" : ""}${w ? ` w-${w.state}` : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} style={{ animationDelay: `${Math.min(i, ROW_STAGGER_MAX) * ROW_STAGGER_MS}ms` }} onClick={() => !r.tx && clicks.click(r.info.call ?? r.message, () => onPick(r))} onDoubleClick={() => !r.tx && clicks.double(r.info.call ?? r.message, () => onReply(r))}
+              // the log's word on this station (new country, worked…) anywhere on the row; the message's own meaning stays on the message
+              onMouseOver={w ? (e) => { if (!(e.target as HTMLElement).closest(".text")) showText(e, w.tip); } : undefined} onMouseLeave={w ? hideTip : undefined}>
               {r.flag ? <span className={`flag fi fi-${r.flag}`} title={r.country ?? ""} /> : <span />}
-              <span className="call"><span className="c" onMouseEnter={w ? (e) => showText(e, w.tip) : undefined} onMouseLeave={hideTip}>{r.info.call ?? "—"}</span><span className="where">{[r.country && countryName(r.country, r.flag), r.info.grid].filter(Boolean).join(" · ")}</span></span>
+              <span className="call"><span className="c">{r.info.call ?? "—"}</span><span className="where">{[r.country && countryName(r.country, r.flag), r.info.grid].filter(Boolean).join(" · ")}</span></span>
               <span className={`text mono k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
               {r.tx ? <span className="txmark mono">TX</span> : <Bars snr={r.snr} />}
               {r.tx ? <span className="adv" /> : <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>}
@@ -701,6 +756,7 @@ function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots
           })}
         </div>
       ))}
+      {unseen && readSince !== null && <button type="button" className="tonew" onClick={toEnd}>↓ {t("list.new")}</button>}
     </div>
   );
 }
