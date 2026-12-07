@@ -4,6 +4,7 @@
 mod applog;
 mod detect;
 mod diag;
+mod leftovers;
 mod log;
 mod memory;
 mod omlog;
@@ -961,6 +962,12 @@ fn main() {
                 ),
             );
             memory::start_logging();
+            // before anything opens a radio: our own rigctld left by a crash
+            #[cfg(target_os = "linux")]
+            if let Ok(dir) = app.path().app_data_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                leftovers::reap(&dir.join("rigctld.pids"));
+            }
             let handle = app.handle().clone();
             let emit = Arc::new(move |r: share::Request| {
                 let _ = handle.emit("share", r);

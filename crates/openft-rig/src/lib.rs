@@ -128,6 +128,16 @@ impl Rigctld {
         }
     }
 
+    /// The process id, to find it again after a crash.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// The TCP port it listens on.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     /// Address to give [`Rig::connect`].
     pub fn addr(&self) -> String {
         format!("127.0.0.1:{}", self.port)

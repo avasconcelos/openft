@@ -70,6 +70,7 @@ pub fn probe(model: u32, port: &str, bauds: &[u32], deadline: Instant) -> Option
             break;
         }
         let r = openft_rig::Rigctld::start(model, port, baud).and_then(|d| {
+            crate::leftovers::remember(d.pid(), d.port());
             let f = Rig::connect(&d.addr())?.frequency();
             drop(d);
             f

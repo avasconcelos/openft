@@ -134,7 +134,9 @@ impl RigConn {
         let daemon = if cfg.model == NET_RIGCTL {
             None
         } else {
-            Some(Rigctld::start(cfg.model, &cfg.port, cfg.baud)?)
+            let d = Rigctld::start(cfg.model, &cfg.port, cfg.baud)?;
+            crate::leftovers::remember(d.pid(), d.port());
+            Some(d)
         };
         let addr = daemon.as_ref().map_or(cfg.port.clone(), Rigctld::addr);
         let mut rig = Rig::connect(&addr)?;
