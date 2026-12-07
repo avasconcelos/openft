@@ -255,8 +255,14 @@ export function App() {
       if (!probeable(active)) return openWith(active);
       // another program holding a radio is closed first, with the person's OK
       setHeld(true);
-      await clearRadioWay("");
+      const free = await clearRadioWay("");
       setHeld(false);
+      // the person kept the other program: its port answers to it, not to us,
+      // so "turn the radio on" would be wrong; open on the audio and say why
+      if (!free) {
+        await openWith(active, false);
+        return setRadio({ kind: "lost", reason: t("way.declined") });
+      }
       const askable = s.radios.filter(probeable);
       const answers: Record<string, boolean> = Object.fromEntries(await Promise.all(askable.map(async (r) =>
         [r.id, (await api.probePort(r.rig.model, r.rig.port, r.rig.baud).catch(() => null)) != null] as const)));
