@@ -491,16 +491,16 @@ export function App() {
     }).catch(() => {});
   }, [dialHz, mode, qso, onAir, rxHz, txHz, myCall, settings?.grid, active?.name, me]);
 
-  const pick = (freq: number, shift: boolean) => {
-    if (shift) return setTxHz(freq);
-    setRxHz(freq);
-    if (!holdTx) setTxHz(freq);
+  /** Moves a line on the waterfall. Only the TX line sends: it moves on its own, or when a contact starts. */
+  const pick = (freq: number, which: "rx" | "tx" | "both") => {
+    if (which !== "tx") setRxHz(freq);
+    if (which !== "rx") setTxHz(freq);
   };
   const choose = (r: Row) => {
     // clicking the selected station again lets it go
     if (r.info.call && r.info.call === selected) return setSelected(null);
     setSelected(r.info.call);
-    pick(Math.round(r.freq), false);
+    setRxHz(Math.round(r.freq)); // listen to it; TX moves only when the contact starts
   };
   // Esc lets the selection go too
   useEffect(() => {
@@ -608,7 +608,7 @@ export function App() {
       <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
-        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} volume={inVol} onVolume={setInVol} volFailed={volFailed} />
+        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={setRxHz} volume={inVol} onVolume={setInVol} volFailed={volFailed} />
         <section className="pane">
           <header>
             <h2>{t("pane.band")}</h2>
@@ -690,7 +690,7 @@ function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots
           {s.rows.map((r, i) => {
             const w = worked(r);
             return (
-            <div key={i} className={`row${r.tx ? " sent" : ""}${w ? ` w-${w.state}` : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
+            <div key={`${i} ${r.message}`} className={`row${r.tx ? " sent" : ""}${w ? ` w-${w.state}` : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
               {r.flag ? <span className={`flag fi fi-${r.flag}`} title={r.country ?? ""} /> : <span />}
               <span className="call"><span className="c" onMouseEnter={w ? (e) => showText(e, w.tip) : undefined} onMouseLeave={hideTip}>{r.info.call ?? "—"}</span><span className="where">{[r.country && countryName(r.country, r.flag), r.info.grid].filter(Boolean).join(" · ")}</span></span>
               <span className={`text mono k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>

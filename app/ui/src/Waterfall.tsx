@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Row } from "./history";
 import { hideTip, showText } from "./Tip";
 import type { WorkedState } from "./worked";
-import { blur, freqAt, level, median, palette, PALETTES, resample, smooth, SPANS, xOf, type Span } from "./waterfall-math";
+import { blur, freqAt, level, lineTags, median, palette, PALETTES, resample, smooth, SPANS, xOf, type LineTag, type Span } from "./waterfall-math";
 
 /** Fine tuning of the picture, kept between runs (advanced mode). */
 interface Tune {
@@ -42,7 +42,8 @@ interface Props {
   markers: Row[];
   /** How each marked station relates to the log (a stripe, explained on hover). */
   worked: (r: Row) => { state: WorkedState; tip: string } | null;
-  onPick: (freq: number, shift: boolean) => void;
+  /** A click moves the RX line; a right click (or Shift) the TX; dragging a tag moves its line, or both. */
+  onPick: (freq: number, which: LineTag["which"]) => void;
   onMarker: (call: string) => void;
 }
 
@@ -151,16 +152,25 @@ export function Waterfall({ advanced, slotS, subscribe, theme, colors, rxHz, txH
     return () => clearInterval(id);
   }, [slotS]);
 
+  const freqAtX = (clientX: number) => {
+    const r = canvas.current!.getBoundingClientRect();
+    return Math.max(span[0], Math.min(span[1], Math.round(freqAt(clientX - r.left, r.width, span))));
+  };
   const pick = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.preventDefault();
-    const r = e.currentTarget.getBoundingClientRect();
-    const f = Math.round(freqAt(e.clientX - r.left, r.width, span));
-    onPick(Math.max(span[0], Math.min(span[1], f)), e.shiftKey);
+    onPick(freqAtX(e.clientX), e.button === 2 || e.shiftKey ? "tx" : "rx");
+  };
+  const drag = (which: LineTag["which"]) => (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    el.onpointermove = (ev) => onPick(freqAtX(ev.clientX), which);
+    el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; el.onpointerup = null; };
   };
 
   return (
     <div className="wf-wrap">
-      <canvas className="wf" ref={canvas} onPointerDown={pick} aria-label={t("wf.label")} />
+      <canvas className="wf" ref={canvas} onPointerDown={pick} onContextMenu={(e) => e.preventDefault()} aria-label={t("wf.label")} />
       {markers.map((m) => {
         const w = worked(m);
         return (
@@ -172,6 +182,12 @@ export function Waterfall({ advanced, slotS, subscribe, theme, colors, rxHz, txH
       })}
       <div className="fline rx" style={{ left: xOf(rxHz, width, span) }} />
       <div className="fline tx" style={{ left: xOf(txHz, width, span) }} />
+      {lineTags(rxHz, txHz, width, span).map((tag) => (
+        <button type="button" key={tag.which} className={`ftag ${tag.which}`} style={{ left: tag.x }} onPointerDown={drag(tag.which)}
+          onContextMenu={(e) => e.preventDefault()} data-tip={t("wf.dragTag")} aria-label={t("wf.dragTag")}>
+          {tag.which === "both" ? "RX/TX" : tag.which.toUpperCase()}
+        </button>
+      ))}
       {advanced && (
         <div className="wf-tune">
           <button type="button" className="gear" aria-expanded={tuning} aria-label={t("wf.tune")} data-tip={t("wf.tune")} onClick={() => setTuning(!tuning)}>

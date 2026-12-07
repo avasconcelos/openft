@@ -104,3 +104,16 @@ export const PALETTES: WaterfallPalette[] = [
   { id: "viridis", name: "pal.viridis", stops: ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"] },
   { id: "theme", name: "pal.theme", stops: [] },
 ];
+
+/** Closer than this, in pixels, the RX and TX tags would overlap: one "RX/TX" tag. */
+export const TAG_MIN_PX = 36;
+
+export type LineTag = { which: "rx" | "tx" | "both"; x: number };
+
+/** The tags above the RX and TX lines, merged when the lines are together. */
+export function lineTags(rxHz: number, txHz: number, width: number, span: Span): LineTag[] {
+  const rx = xOf(rxHz, width, span);
+  const tx = xOf(txHz, width, span);
+  if (Math.abs(rx - tx) < TAG_MIN_PX) return [{ which: "both", x: rx }];
+  return [{ which: "rx", x: rx }, { which: "tx", x: tx }];
+}
