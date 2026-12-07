@@ -12,7 +12,8 @@ import type { Status } from "./health-state";
 import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
-import { UpdateBar } from "./Update";
+import { UpdateBar, useUpdates } from "./Update";
+import { menuItem } from "./update-state";
 import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText, omlogText, NO_OMLOG } from "./Settings";
 import { HzField, OutputDrawer, TxBar } from "./Tx";
 import { hideTip, showText, showTip, TipLayer } from "./Tip";
@@ -226,6 +227,9 @@ export function App() {
 
   // opening: the settings, then the radio and the audio, behind the loading screen
   const [boot, setBoot] = useState(() => startBoot(Date.now()));
+  // new versions: Stop runs first, through a ref (stopTx is defined further down)
+  const stopRef = useRef<() => void>(() => {});
+  const upd = useUpdates(() => stopRef.current());
   const step = useCallback((ev: BootEvent) => setBoot((b) => bootStep(b, ev, Date.now())), []);
   // while the person decides (a radio to use, or to open anyway) the deadlines wait
   const [held, setHeld] = useState(false);
@@ -461,6 +465,7 @@ export function App() {
     if (!holdTx) setTxHz(freq);
     startTx({ ...q, freq });
   };
+  stopRef.current = () => stopTx();
   const stopTx = () => {
     api.txHalt();
     setQso(null);
@@ -559,7 +564,9 @@ export function App() {
       <header className="bar">
         <div className="side">
         <div className="brand">open<span>ft</span></div>
-        <Menu align="left" className="pick mainmenu" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
+        <Menu align="left" className="pick mainmenu" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")], "-",
+          upd.state.kind === "found" ? [t("upd.menuInstall", { v: upd.state.version }), () => (onAir || qso ? upd.setLater(false) : upd.install())]
+            : [t(menuItem(upd.state).key, { cur: upd.current }), () => upd.look(true)]]} />
         <Health items={[
           { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
           { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", text: audioText },
@@ -568,6 +575,7 @@ export function App() {
             : { id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
           ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
           ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
+          ...(upd.state.kind === "found" ? [{ id: "update", state: "warn", text: t("upd.health", { v: upd.state.version }) } as Status] : []),
         ]} />
         </div>
         <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
@@ -588,7 +596,7 @@ export function App() {
         </div>
         </div>
       </header>
-      <UpdateBar busy={!!onAir || !!qso} halt={stopTx} />
+      <UpdateBar u={upd} busy={!!onAir || !!qso} />
       {switched && (
         <div className="update" role="status">
           <span>{t("boot.switched", { to: nameOf(switched.to), from: nameOf(switched.from) })}</span>
