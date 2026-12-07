@@ -20,7 +20,7 @@ pub struct Other {
 }
 
 /// The parent pid in a /proc/<pid>/stat line ("pid (name) state ppid ...").
-fn parent_of(stat: &str) -> Option<u32> {
+pub(crate) fn parent_of(stat: &str) -> Option<u32> {
     // the name may hold spaces and parentheses: read after the last ')'
     let rest = &stat[stat.rfind(')')? + 1..];
     rest.split_whitespace().nth(1)?.parse().ok()

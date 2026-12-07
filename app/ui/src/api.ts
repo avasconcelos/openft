@@ -133,6 +133,7 @@ export const txStart = (message: string, freq: number, even: boolean, mode: "FT8
 /** The diagnostics text, and where it was saved. */
 export const diagnostics = (ui: string) => invoke<[string, string]>("diagnostics", { ui });
 export const logUi = (line: string) => invoke<void>("log_ui", { line }).catch(() => {});
+export const appReady = (phases: string) => invoke<void>("app_ready", { phases }).catch(() => {}); // only a log line
 /** Auto-sequence: changes the message, never starts a transmission. */
 export const txUpdate = (message: string) => invoke<void>("tx_update", { message });
 /** Closes the output to the radio; stops any transmission. */

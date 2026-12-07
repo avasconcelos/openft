@@ -5,6 +5,7 @@ mod applog;
 mod detect;
 mod diag;
 mod log;
+mod memory;
 mod omlog;
 mod others;
 mod psk;
@@ -460,6 +461,20 @@ async fn diagnostics(app: AppHandle, ui: String) -> Result<(String, String), Str
 #[tauri::command]
 fn log_ui(line: String) {
     applog::line("screen", &line);
+}
+
+/// The screen is ready: how long opening took, and which steps ran past their deadline.
+#[tauri::command]
+fn app_ready(phases: String) {
+    let slow = if phases.is_empty() {
+        String::new()
+    } else {
+        format!(" (slow: {phases})")
+    };
+    applog::line(
+        "start",
+        &format!("ready in {} ms{slow}", memory::since_start_ms()),
+    );
 }
 
 /// om-ingestion's settings on this computer, to take over from it.
@@ -926,6 +941,7 @@ fn start_listening(
 }
 
 fn main() {
+    memory::started();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -944,6 +960,7 @@ fn main() {
                     std::env::consts::ARCH
                 ),
             );
+            memory::start_logging();
             let handle = app.handle().clone();
             let emit = Arc::new(move |r: share::Request| {
                 let _ = handle.emit("share", r);
@@ -980,6 +997,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_ready,
             list_inputs,
             in_the_way,
             clear_way,
