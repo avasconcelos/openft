@@ -110,10 +110,21 @@ export const TAG_MIN_PX = 36;
 
 export type LineTag = { which: "rx" | "tx" | "both"; x: number };
 
-/** The tags above the RX and TX lines, merged when the lines are together. */
-export function lineTags(rxHz: number, txHz: number, width: number, span: Span): LineTag[] {
-  const rx = xOf(rxHz, width, span);
-  const tx = xOf(txHz, width, span);
+/** The tags of the RX and TX lines, over the middle of the signal (`bw` Hz wide), merged when the lines are together. */
+export function lineTags(rxHz: number, txHz: number, width: number, span: Span, bw: number): LineTag[] {
+  const rx = xOf(rxHz + bw / 2, width, span);
+  const tx = xOf(txHz + bw / 2, width, span);
   if (Math.abs(rx - tx) < TAG_MIN_PX) return [{ which: "both", x: rx }];
   return [{ which: "rx", x: rx }, { which: "tx", x: tx }];
+}
+
+/**
+ * How wide a signal is, Hz: a frequency names its lowest tone and the signal
+ * goes up from there (FT8: 8 tones 6.25 Hz apart; FT4: 4 tones 20.83 Hz apart).
+ */
+export const signalHz = (mode: "FT8" | "FT4"): number => (mode === "FT4" ? 4 * 20.833 : 8 * 6.25);
+
+/** The frequency to set when the person clicks `clickHz`: the middle of the signal goes there. */
+export function startAt(clickHz: number, bw: number, [f0, f1]: Span): number {
+  return Math.max(f0, Math.min(f1 - bw, Math.round(clickHz - bw / 2)));
 }

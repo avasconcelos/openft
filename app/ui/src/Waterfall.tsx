@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Row } from "./history";
 import { hideTip, showText } from "./Tip";
 import type { WorkedState } from "./worked";
-import { blur, freqAt, level, lineTags, median, palette, PALETTES, resample, smooth, SPANS, xOf, type LineTag, type Span } from "./waterfall-math";
+import { blur, freqAt, level, lineTags, median, palette, PALETTES, resample, smooth, SPANS, startAt, xOf, type LineTag, type Span } from "./waterfall-math";
 
 /** Fine tuning of the picture, kept between runs (advanced mode). */
 interface Tune {
@@ -32,6 +32,8 @@ interface Props {
   advanced: boolean;
   /** Slot length, s (15 FT8, 7.5 FT4). */
   slotS: number;
+  /** How wide a signal is, Hz: the RX and TX bands are drawn this wide. */
+  bw: number;
   /** Latest spectrum line is pushed here by the parent. */
   subscribe: (draw: (binHz: number, bins: number[]) => void) => () => void;
   theme: string;
@@ -44,10 +46,11 @@ interface Props {
   worked: (r: Row) => { state: WorkedState; tip: string } | null;
   /** A click moves the TX line; a right click the RX; Shift+click both; dragging a tag moves its line, or both. */
   onPick: (freq: number, which: LineTag["which"]) => void;
-  onMarker: (call: string) => void;
+  // a click on a call heard on the band: RX goes to it and it becomes the station picked
+  onMarker: (call: string, freq: number) => void;
 }
 
-export function Waterfall({ advanced, slotS, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker }: Props) {
+export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(1000);
   const [left, setLeft] = useState(slotS);
@@ -154,7 +157,8 @@ export function Waterfall({ advanced, slotS, subscribe, theme, colors, rxHz, txH
 
   const freqAtX = (clientX: number) => {
     const r = canvas.current!.getBoundingClientRect();
-    return Math.max(span[0], Math.min(span[1], Math.round(freqAt(clientX - r.left, r.width, span))));
+    // the middle of the signal goes where the pointer is
+    return startAt(freqAt(clientX - r.left, r.width, span), bw, span);
   };
   const pick = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.preventDefault();
@@ -174,15 +178,17 @@ export function Waterfall({ advanced, slotS, subscribe, theme, colors, rxHz, txH
       {markers.map((m) => {
         const w = worked(m);
         return (
-          <button key={m.info.call! + m.freq} className={`marker k-${m.info.kind}${w ? ` w-${w.state}` : ""}`} style={{ left: xOf(m.freq, width, span) }} onClick={() => onMarker(m.info.call!)}
+          <button key={m.info.call! + m.freq} className={`marker k-${m.info.kind}${w ? ` w-${w.state}` : ""}`} style={{ left: xOf(m.freq + bw / 2, width, span) }} onClick={() => onMarker(m.info.call!, m.freq)}
             onMouseEnter={w ? (e) => showText(e, w.tip) : undefined} onMouseLeave={hideTip}>
             {m.info.call}
           </button>
         );
       })}
-      <div className="fline rx" style={{ left: xOf(rxHz, width, span) }} />
-      <div className="fline tx" style={{ left: xOf(txHz, width, span) }} />
-      {lineTags(rxHz, txHz, width, span).map((tag) => (
+      {/* where each signal goes: from its frequency up, as wide as an FT8/FT4 signal */}
+      {([["rx", rxHz], ["tx", txHz]] as const).map(([k, hz]) => (
+        <div key={k} className={`fband ${k}`} style={{ left: xOf(hz, width, span), width: Math.max(2, xOf(hz + bw, width, span) - xOf(hz, width, span)) }} />
+      ))}
+      {lineTags(rxHz, txHz, width, span, bw).map((tag) => (
         <button type="button" key={tag.which} className={`ftag ${tag.which}`} style={{ left: tag.x }} onPointerDown={drag(tag.which)}
           onContextMenu={(e) => e.preventDefault()} data-tip={t("wf.dragTag")} aria-label={t("wf.dragTag")}>
           {tag.which === "both" ? "RX/TX" : tag.which.toUpperCase()}

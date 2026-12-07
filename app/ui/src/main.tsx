@@ -16,6 +16,12 @@ import { CrashGuard } from "./Crash";
 window.addEventListener("error", (e) => api.logUi(errorLine("screen", e.error ?? e.message)));
 window.addEventListener("unhandledrejection", (e) => api.logUi(errorLine("promise", e.reason)));
 
+// the page's own right-click menu (reload, inspect) means nothing here; text fields keep it for copy and paste
+window.addEventListener("contextmenu", (e) => {
+  const el = e.target as HTMLElement;
+  if (!el.closest("input, textarea, [contenteditable=true]")) e.preventDefault();
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <CrashGuard>

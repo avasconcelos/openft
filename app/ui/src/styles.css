@@ -54,9 +54,11 @@ canvas.wf { display:block; width:100%; height:130px; cursor:crosshair; user-sele
 }
 .marker.k-cq { border-color:var(--cq); color:var(--cq); }
 .marker.k-me { border-color:var(--me); color:var(--me); }
-.fline { position:absolute; top:0; bottom:16px; width:2px; pointer-events:none; }
-.fline.tx { background:var(--tx); }
-.fline.rx { background:var(--accent); opacity:.7; }
+/* RX and TX: a line in the middle of the signal, its width shaded around it */
+.fband { position:absolute; top:0; bottom:16px; pointer-events:none; }
+.fband::after { content:""; position:absolute; top:0; bottom:0; left:50%; width:2px; transform:translateX(-50%); background:currentColor; }
+.fband.rx { color:var(--accent); background:color-mix(in srgb, var(--accent) 18%, transparent); }
+.fband.tx { color:var(--tx); background:color-mix(in srgb, var(--tx) 18%, transparent); }
 .clock { position:absolute; right:12px; bottom:22px; width:48px; height:48px; }
 .clock svg { width:100%; height:100%; transform:rotate(-90deg); }
 .clock .t { position:absolute; inset:0; display:grid; place-items:center; font:600 13px "JetBrains Mono", monospace; }
@@ -620,3 +622,14 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .ftag.tx { background:var(--tx); }
 .ftag.both { background:linear-gradient(90deg, var(--accent) 50%, var(--tx) 50%); }
 .ftag[data-tip]::after { right:auto; left:calc(100% + 8px); transform:translate(-4px,-50%); }
+/* the station picked, pinned under the band list */
+.chosen { display:flex; align-items:center; gap:10px; padding:6px 12px; border-top:1px solid var(--line); background:color-mix(in srgb, var(--accent) 10%, var(--surface)); font-size:14px; cursor:default; user-select:none; }
+.chosen b { color:var(--accent); }
+.chosen .where { color:var(--muted); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chosen .ghost { padding:2px 8px; }
+.scroll { position:relative; }
+.tonew { position:sticky; bottom:8px; left:50%; z-index:3; display:block; margin:0 auto; padding:4px 12px; border:0; border-radius:14px; background:var(--accent); color:#fff; font-size:13px; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.3); }
+/* a new slot's rows rise in one by one instead of all popping at once */
+.pane .row { animation:rowin .32s ease-out both; }
+@keyframes rowin { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion: reduce) { .pane .row { animation:none; } }
