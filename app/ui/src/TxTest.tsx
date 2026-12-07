@@ -110,11 +110,15 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
 
   // openft's own TX level, the same as the slider on the main screen: it can be
   // changed here, so a level at 0 (or too high for the ALC) never blocks the test
+  const [gainErr, setGainErr] = useState<string | null>(null);
   const changeVol = (v: number) => {
     setVol(v);
     localStorage.setItem("openft-power", String(v));
     window.dispatchEvent(new CustomEvent("openft-power", { detail: v }));
-    api.txGain(v / 100).catch(() => {});
+    api.txGain(v / 100).then(() => setGainErr(null), (e) => {
+      setGainErr(t("tx.gainFailed", { err: humanError(e) }));
+      log(`tx level ${v}% failed: ${e}`);
+    });
     log(`tx level ${v}%`);
   };
   const bad = rows.some((r) => r.ok === false);
@@ -151,6 +155,7 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
           <input id="wz-txlevel" type="range" min={0} max={100} value={vol} onChange={(e) => changeVol(Number(e.target.value))} />
           <b>{vol}%</b>
           {vol === 0 && <p>{t("chk.volume.bad")}</p>}
+          {gainErr && <p role="alert">{gainErr}</p>}
         </div>
       )}
 

@@ -67,7 +67,13 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const [ports, setPorts] = useState<api.Port[]>([]);
   /** A port or speed chosen by hand is being tested. */
   const [testing, setTesting] = useState(false);
-  const [inVol, setInVol] = useInputVolume(d.input);
+  const [inVol, setInVol, volFailed] = useInputVolume(d.input);
+  // a list that could not be read is said, not left empty without a word
+  const [listErr, setListErr] = useState<string | null>(null);
+  const listFailed = (what: string) => (e: unknown) => {
+    log(`could not list ${what}: ${e}`);
+    setListErr(t("wz.listFailed", { err: humanError(e) }));
+  };
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".reportback") && onClose();
@@ -76,11 +82,11 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   }, [onClose]);
   useEffect(() => {
     log("opened");
-    api.rigModels().then(setModels).catch(() => {});
-    api.listInputs().then(setInputs).catch(() => {});
-    api.listOutputs().then(setOutputs).catch(() => {});
-    api.rigPorts().then(setPorts).catch(() => {});
-  }, []);
+    api.rigModels().then(setModels).catch(listFailed("models"));
+    api.listInputs().then(setInputs).catch(listFailed("inputs"));
+    api.listOutputs().then(setOutputs).catch(listFailed("outputs"));
+    api.rigPorts().then(setPorts).catch(listFailed("ports"));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const kit = kitFor(d.model);
   const modelOpts = useMemo((): Opt[] => models.filter((m) => m.id > 2).map((m) => [String(m.id), `${m.maker} ${m.name}`]), [models]);
@@ -94,7 +100,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
   const find = async () => {
     await clearRadioWay("");
     setSearch("busy"); setErr(null);
-    api.rigPorts().then(setPorts).catch(() => {});
+    api.rigPorts().then(setPorts).catch(listFailed("ports"));
     const claimed = radios.map((r) => r.input).filter(Boolean);
     try {
       const f = await api.findRadio(d.model, bauds(d.baud), claimed);
@@ -177,6 +183,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
           <small>{t("wz.step", { n: at + 1, of: steps.length })}</small>
           <button type="button" className="btn plain close" onClick={onClose} aria-label={t("chk.close")}>✕</button>
         </header>
+        {listErr && <div className="problem" role="alert"><p>{listErr}</p></div>}
 
         {step === "model" && (
           <section>
@@ -262,6 +269,7 @@ export function Wizard({ radios, onDone, onManual, onClose }: {
                     <b>{inVol}%</b>
                   </div>
                 )}
+                {volFailed && <p className="muted" role="alert">{t("rx.volFailed")}</p>}
                 {levelWord(levels[d.input]) === "none" && (
                   <p className="muted">{t("wz.hear.help")}</p>
                 )}

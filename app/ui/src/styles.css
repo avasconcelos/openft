@@ -613,3 +613,4 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .loading .bootask { max-width:440px; display:grid; gap:10px; }
 .loading .bootask h3 { margin:0; font-size:19px; }
 .loading .bootask p { margin:0; }
+.volfail { display:block; max-width:120px; font-size:11px; color:var(--new); text-align:center; }
