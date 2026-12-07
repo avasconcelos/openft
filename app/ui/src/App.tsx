@@ -4,7 +4,7 @@ import * as api from "./api";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
 import { countryName } from "./country";
 import { parse } from "./message";
-import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
+import { addSlot, LIST_MAX, RX_WINDOW_HZ, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
 import { Health } from "./Health";
@@ -49,6 +49,7 @@ function loadPrefs(): Prefs {
     holdTx: stored("hold-tx", "0") === "1",
     worked: stored("worked-scope", "band") as WorkedScope,
     drawersOpen: stored("drawers-open", "1") === "1",
+    listMax: Number(stored("list-max", String(LIST_MAX))) || LIST_MAX,
   };
 }
 
@@ -57,6 +58,7 @@ function storePrefs(p: Prefs) {
   set("lang", p.lang); set("theme", p.theme); set("wf-colors", p.colors); set("cq-policy", p.policy); set("worked-scope", p.worked);
   set("advanced", p.advanced ? "1" : "0"); set("wait-73", p.wait73 ? "1" : "0"); set("hold-tx", p.holdTx ? "1" : "0");
   set("drawers-open", p.drawersOpen ? "1" : "0");
+  set("list-max", String(p.listMax));
 }
 
 const initialPrefs = loadPrefs();
@@ -101,8 +103,15 @@ export function App() {
   }, []);
   // "Your frequency" shows only what came after its last Clear
   const [mineSince, setMineSince] = useState(0);
+  // the frequency pane keeps its own slots (only what was heard near the Rx
+  // frequency), so the band list's limit does not cut a contact short
+  const [mineSlots, setMineSlots] = useState<Slot[]>([]);
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
   const [mode, setMode] = useState<FtMode>(() => (stored("mode", "FT8") === "FT4" ? "FT4" : "FT8"));
+  const listMaxRef = useRef(prefs.listMax);
+  listMaxRef.current = prefs.listMax;
+  const rxRef = useRef(rxHz);
+  rxRef.current = rxHz;
   const modeRef = useRef(mode);
   modeRef.current = mode;
   /** The whole log; null until it has loaded. */
@@ -152,6 +161,7 @@ export function App() {
     api.txHalt().catch(() => {});
     setQso(null);
     setHistory([]);
+    setMineSlots([]);
     setMode(m);
     if (active) api.startListening(active.input, m).catch((err) => setLost(humanError(err)));
     const b = onBand || radioBand;
@@ -300,7 +310,11 @@ export function App() {
         else if (e.kind === "level") { setLevel(e.db); setLevels((l) => [...l, e.db].slice(-LEVEL_AVG_N)); }
         else if (e.kind === "audio") setLost(e.lost);
         else {
-          setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
+          const heard = withoutOwnTx(e, txSlots.current);
+          setHistory((h) => addSlot(h, heard, listMaxRef.current));
+          const me = settingsRef.current?.callsign.toUpperCase() ?? "";
+          const near = heard.decodes.filter((d) => Math.abs(d.freq - rxRef.current) <= RX_WINDOW_HZ || (!!me && d.message.toUpperCase().split(" ").includes(me)));
+          if (near.length) setMineSlots((m) => [...m, { ...heard, decodes: near }].slice(-16));
           // how late decodes reach the screen, and what the waterfall costs, for the log
           requestAnimationFrame(() => {
             const shown = Date.now();
@@ -376,7 +390,15 @@ export function App() {
     return w && { state: w.state, tip: workedTip(w, r.country ? countryName(r.country, r.flag) : "") };
   }, [logIndex, onBand, mode, prefs.worked]);
   const band = useMemo(() => visible(history, filter, myCall, 0, (r) => workedOf(r)?.state === "country"), [history, filter, myCall, workedOf]);
-  const mine = useMemo(() => withSent(visible(history, "rx", myCall, rxHz), txLog, myCall).filter((s) => s.startMs >= mineSince).slice(-16), [history, myCall, rxHz, txLog, mineSince]);
+  const mine = useMemo(() => withSent(visible(mineSlots, "rx", myCall, rxHz), txLog, myCall).filter((s) => s.startMs >= mineSince).slice(-16), [mineSlots, myCall, rxHz, txLog, mineSince]);
+  // a new Rx frequency starts the pane fresh, as in MSHV and WSJT-X
+  // (from the start of the slot in progress: its decodes come after the click)
+  const freshMine = useCallback(() => {
+    const slot = slotMsOf(modeRef.current);
+    setMineSince(Math.floor(Date.now() / slot) * slot);
+    setMineSlots([]);
+  }, []);
+  useEffect(freshMine, [rxHz, freshMine]);
   const markers = useMemo(() => (history.length ? visible(history.slice(-1), "all", myCall)[0]?.rows.filter((r) => r.info.call) ?? [] : []), [history, myCall]);
 
   const me = useMemo(() => ({ call: myCall, grid: settings?.grid ?? "" }), [myCall, settings?.grid]);
@@ -586,7 +608,7 @@ export function App() {
         <section className="pane">
           <header>
             <h2>{t("pane.mine")}</h2><span className="raw mono">{rxHz} Hz</span>
-            <button className="ghost" onClick={() => setMineSince(Date.now())}>{t("pane.clear")}</button>
+            <button className="ghost" onClick={freshMine}>{t("pane.clear")}</button>
           </header>
           <DecodeList slots={mine} worked={workedOf} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
           <Contacts list={(contacts ?? []).filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />

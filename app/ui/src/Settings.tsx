@@ -1,3 +1,4 @@
+import { LIST_MAX_CHOICES } from "./history";
 import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -27,6 +28,8 @@ export interface Prefs {
   worked: WorkedScope;
   /** RX and TX drawers open when openft starts (the default). */
   drawersOpen: boolean;
+  /** Messages kept in the band list. */
+  listMax: number;
 }
 
 export type Tab = "station" | "radios" | "operation" | "programs" | "look";
@@ -377,6 +380,12 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                   <button type="button" aria-pressed={prefs.advanced} onClick={() => setPrefs({ ...prefs, advanced: true })}>{t("set.advanced")}</button>
                 </div>
                 <small>{t("set.modeHint")}</small>
+              </div>
+              <div className="field">{t("set.listMax")}
+                <div className="seg" role="group" aria-label={t("set.listMax")}>
+                  {LIST_MAX_CHOICES.map((n) => <button key={n} type="button" aria-pressed={prefs.listMax === n} onClick={() => setPrefs({ ...prefs, listMax: n })}>{n}</button>)}
+                </div>
+                <small>{t("set.listMaxHint")}</small>
               </div>
               <label className="check"><input type="checkbox" checked={prefs.drawersOpen} onChange={(e) => setPrefs({ ...prefs, drawersOpen: e.target.checked })} /> {t("set.drawersOpen")}</label>
             </section>

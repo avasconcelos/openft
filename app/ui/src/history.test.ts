@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSlot, MAX_SLOTS, visible, withoutOwnTx, withSent, type Slot } from "./history";
+import { addSlot, capRows, MAX_SLOTS, visible, withoutOwnTx, withSent, type Slot } from "./history";
 
 const slot = (label: string, msgs: [string, number][]): Slot => ({
   label,
@@ -43,5 +43,22 @@ describe("withSent", () => {
     expect(all.map((s) => s.label)).toEqual(["000000", "000015", "000030"]);
     expect(all[0].rows[0]).toMatchObject({ tx: true, message: "CQ PY4KS GH80", info: { kind: "cq", call: "PY4KS" } });
     expect(all[1].rows[0].tx).toBeUndefined();
+  });
+});
+
+describe("capRows", () => {
+  const slot = (startMs: number, n: number): Slot => ({ label: "", startMs, decodes: Array.from({ length: n }, (_, i) => ({ snr: 0, dt: 0, freq: 100 + i, message: "CQ PY2XYZ GG66" })) });
+
+  it("keeps newest slots within max", () => {
+    const h = capRows([slot(1, 100), slot(2, 100), slot(3, 100)], 200);
+    expect(h.map((s) => s.startMs)).toEqual([2, 3]);
+  });
+
+  it("keeps the newest slot even when it alone exceeds max", () => {
+    expect(capRows([slot(1, 300)], 200).map((s) => s.startMs)).toEqual([1]);
+  });
+
+  it("leaves a small history untouched", () => {
+    expect(capRows([slot(1, 10), slot(2, 10)], 200).map((s) => s.startMs)).toEqual([1, 2]);
   });
 });

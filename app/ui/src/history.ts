@@ -30,13 +30,31 @@ export interface Row extends Decode {
 /** "new": stations from a country never contacted. */
 export type Filter = "all" | "cq" | "me" | "rx" | "new";
 
-/** Slots kept on screen (10 minutes of FT8). */
+/** Slots kept at most, however quiet the band (10 minutes of FT8). */
 export const MAX_SLOTS = 40;
+/** Messages kept in the band list unless the person picks another number. */
+export const LIST_MAX = 200;
+export const LIST_MAX_CHOICES = [100, 200, 500] as const;
 /** How far from the Rx frequency a signal still counts as "on your frequency", in Hz. */
 export const RX_WINDOW_HZ = 60;
 
-export function addSlot(history: Slot[], slot: Slot): Slot[] {
-  return [...history, slot].slice(-MAX_SLOTS);
+/**
+ * Drops the oldest slots until at most `max` messages are left. The list is
+ * for the band now, not a history: on a busy band hundreds of rows would only
+ * cost memory and drawing. The newest slot always stays whole.
+ */
+export function capRows(history: Slot[], max: number): Slot[] {
+  let total = 0;
+  let from = history.length;
+  while (from > 0 && (from === history.length || total + history[from - 1].decodes.length <= max)) {
+    total += history[from - 1].decodes.length;
+    from--;
+  }
+  return from === 0 ? history : history.slice(from);
+}
+
+export function addSlot(history: Slot[], slot: Slot, max = LIST_MAX): Slot[] {
+  return capRows([...history, slot].slice(-MAX_SLOTS), max);
 }
 
 /** Slots with their rows after the filter; slots left empty are dropped. */
