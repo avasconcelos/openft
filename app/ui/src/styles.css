@@ -599,3 +599,17 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .seg.modes { border-color:color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .seg.modes button[aria-pressed="true"] { background:var(--accent); color:var(--bg); }
 .bar .health .pop { right:auto; left:-8px; }
+
+/* opening: covers everything until the person's own layout is ready */
+.loading { position:fixed; inset:0; z-index:40; display:grid; place-content:center; justify-items:center; gap:18px; background:var(--bg); color:var(--text); text-align:center; padding:24px; }
+.loading .brand { font-size:34px; }
+.loading .bars { display:flex; align-items:flex-end; gap:5px; height:34px; }
+.loading .bars i { width:6px; height:100%; border-radius:3px; background:var(--accent, currentColor); transform-origin:bottom; animation:loadbar 1.1s ease-in-out infinite; }
+.loading p { margin:0; font-size:16px; }
+.loading .problem { max-width:420px; display:grid; gap:10px; }
+.loading .acts { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+@keyframes loadbar { 0%,100% { transform:scaleY(.25); } 50% { transform:scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { .loading .bars i { animation:none; transform:scaleY(.6); } }
+.loading .bootask { max-width:440px; display:grid; gap:10px; }
+.loading .bootask h3 { margin:0; font-size:19px; }
+.loading .bootask p { margin:0; }

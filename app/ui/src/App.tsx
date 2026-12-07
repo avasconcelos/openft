@@ -4,7 +4,7 @@ import * as api from "./api";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
 import { countryName } from "./country";
 import { parse } from "./message";
-import { addSlot, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
+import { addSlot, LIST_MAX, RX_WINDOW_HZ, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
 import { Health } from "./Health";
@@ -19,6 +19,10 @@ import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
 import { indexLog, workedState, workedTip, type WorkedScope, type WorkedState } from "./worked";
 import { humanError, knownError } from "./errors";
+import { bootStep, startBoot, type BootEvent } from "./boot";
+import { Loading } from "./Loading";
+import { pickRadio, probeable } from "./radio-pick";
+import { retryDelay } from "./radio-wait";
 import { localHm, localHms } from "./localtime";
 import { useInputVolume } from "./input-volume";
 import { VSlider } from "./VSlider";
@@ -45,6 +49,7 @@ function loadPrefs(): Prefs {
     holdTx: stored("hold-tx", "0") === "1",
     worked: stored("worked-scope", "band") as WorkedScope,
     drawersOpen: stored("drawers-open", "1") === "1",
+    listMax: Number(stored("list-max", String(LIST_MAX))) || LIST_MAX,
   };
 }
 
@@ -53,6 +58,7 @@ function storePrefs(p: Prefs) {
   set("lang", p.lang); set("theme", p.theme); set("wf-colors", p.colors); set("cq-policy", p.policy); set("worked-scope", p.worked);
   set("advanced", p.advanced ? "1" : "0"); set("wait-73", p.wait73 ? "1" : "0"); set("hold-tx", p.holdTx ? "1" : "0");
   set("drawers-open", p.drawersOpen ? "1" : "0");
+  set("list-max", String(p.listMax));
 }
 
 const initialPrefs = loadPrefs();
@@ -97,8 +103,15 @@ export function App() {
   }, []);
   // "Your frequency" shows only what came after its last Clear
   const [mineSince, setMineSince] = useState(0);
+  // the frequency pane keeps its own slots (only what was heard near the Rx
+  // frequency), so the band list's limit does not cut a contact short
+  const [mineSlots, setMineSlots] = useState<Slot[]>([]);
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
   const [mode, setMode] = useState<FtMode>(() => (stored("mode", "FT8") === "FT4" ? "FT4" : "FT8"));
+  const listMaxRef = useRef(prefs.listMax);
+  listMaxRef.current = prefs.listMax;
+  const rxRef = useRef(rxHz);
+  rxRef.current = rxHz;
   const modeRef = useRef(mode);
   modeRef.current = mode;
   /** The whole log; null until it has loaded. */
@@ -148,6 +161,7 @@ export function App() {
     api.txHalt().catch(() => {});
     setQso(null);
     setHistory([]);
+    setMineSlots([]);
     setMode(m);
     if (active) api.startListening(active.input, m).catch((err) => setLost(humanError(err)));
     const b = onBand || radioBand;
@@ -184,7 +198,7 @@ export function App() {
   }, [drawer, outOpen, rxHz, txHz, power, radioBand, contactsOpen, mode]);
 
   /** Listens to, feeds and controls radio `r` (stopping any transmission first). */
-  const connectRadio = useCallback(async (r: api.Radio | null) => {
+  const connectRadio = useCallback(async (r: api.Radio | null, withRig = true) => {
     api.txHalt().catch(() => {});
     setQso(null);
     setLost(null);
@@ -204,10 +218,90 @@ export function App() {
     if (r.output) await api.openOutput(r.output, level / 100).catch((err) => setTxError(humanError(err)));
     else await api.closeOutput();
     // another program holding the radio is closed first, with the person's OK
-    if (r.rig.model && !(await clearRadioWay(r.rig.port))) setRadio({ kind: "lost", reason: t("way.declined") });
-    else if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
+    if (!withRig) api.rigConnect(NO_RIG).catch(() => {});
+    else if (r.rig.model && !(await clearRadioWay(r.rig.port))) setRadio({ kind: "lost", reason: t("way.declined") });
+    else if (r.rig.model) await api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
     else api.rigConnect(NO_RIG).catch(() => {});
   }, []);
+
+  // opening: the settings, then the radio and the audio, behind the loading screen
+  const [boot, setBoot] = useState(() => startBoot(Date.now()));
+  const step = useCallback((ev: BootEvent) => setBoot((b) => bootStep(b, ev, Date.now())), []);
+  // while the person decides (a radio to use, or to open anyway) the deadlines wait
+  const [held, setHeld] = useState(false);
+  const [choosing, setChoosing] = useState<{ from: api.Radio; ids: string[] } | null>(null);
+  const [waiting, setWaiting] = useState<{ radioId: string; since: number } | null>(null);
+  const [switched, setSwitched] = useState<{ from: api.Radio; to: api.Radio } | null>(null);
+  const openWith = useCallback(async (r: api.Radio, withRig = true) => {
+    setHeld(false);
+    step({ kind: "radio", ok: true });
+    await connectRadio(r, withRig);
+    step({ kind: "audio", ok: true });
+  }, [connectRadio, step]);
+  /** Makes `r` the active radio, saved, without connecting it. */
+  const makeActive = useCallback(async (s: api.Settings, r: api.Radio) => {
+    const next = { ...s, active: r.id };
+    await api.saveSettings(next).catch((err) => api.logUi(`opening: could not save the radio in use: ${humanError(err)}`));
+    setSettings(next);
+    return next;
+  }, []);
+  const openApp = useCallback(() => {
+    api.getSettings().then(async (s) => {
+      setSettings(s);
+      if (!s.callsign || !usable(s)) return step({ kind: "firstRun" });
+      step({ kind: "settings", ok: true });
+      const active = s.radios.find((r) => r.id === s.active)!;
+      // a radio without CAT, or on a rigctld already running, cannot be asked if it is on
+      if (!probeable(active)) return openWith(active);
+      // another program holding a radio is closed first, with the person's OK
+      setHeld(true);
+      const free = await clearRadioWay("");
+      setHeld(false);
+      // the person kept the other program: its port answers to it, not to us,
+      // so "turn the radio on" would be wrong; open on the audio and say why
+      if (!free) {
+        await openWith(active, false);
+        return setRadio({ kind: "lost", reason: t("way.declined") });
+      }
+      const askable = s.radios.filter(probeable);
+      const answers: Record<string, boolean> = Object.fromEntries(await Promise.all(askable.map(async (r) =>
+        [r.id, (await api.probePort(r.rig.model, r.rig.port, r.rig.baud).catch(() => null)) != null] as const)));
+      const p = pickRadio(active.id, answers);
+      api.logUi(`opening: radios answering ${JSON.stringify(answers)}: ${p.kind}`);
+      if (p.kind === "active") return openWith(active);
+      if (p.kind === "switch") {
+        const to = s.radios.find((r) => r.id === p.to)!;
+        await makeActive(s, to);
+        setSwitched({ from: active, to });
+        return openWith(to);
+      }
+      setHeld(true);
+      if (p.kind === "choose") return setChoosing({ from: active, ids: p.ids });
+      setWaiting({ radioId: active.id, since: Date.now() });
+    }).catch((err) => step({ kind: "settings", ok: false, error: humanError(err) }));
+  }, [openWith, makeActive, step]);
+  // a radio that was off: asked again in the background until it answers. Not
+  // while Settings, the assistant or the log are open (they may use the port),
+  // and given up when the person picks another radio.
+  useEffect(() => {
+    if (!waiting || !settings || editing || logOpen) return;
+    const r = settings.radios.find((x) => x.id === waiting.radioId);
+    if (!r || settings.active !== r.id || !probeable(r)) return setWaiting(null);
+    let live = true;
+    const timer = setTimeout(async () => {
+      const answer = await api.probePort(r.rig.model, r.rig.port, r.rig.baud).catch(() => null);
+      if (!live) return;
+      if (answer == null) return setWaiting((w) => w && { ...w });
+      api.logUi("the radio answered: connecting");
+      setWaiting(null);
+      if (bootRef.current.phase !== "ready") openWith(r);
+      else api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
+    }, retryDelay(Date.now() - waiting.since));
+    return () => { live = false; clearTimeout(timer); };
+  }, [waiting, settings, editing, logOpen, openWith]);
+  const bootRef = useRef(boot);
+  bootRef.current = boot;
+  const retryOpen = () => { step({ kind: "retry" }); openApp(); };
 
   useEffect(() => {
     const unlisten = [
@@ -222,7 +316,11 @@ export function App() {
         else if (e.kind === "level") { setLevel(e.db); setLevels((l) => [...l, e.db].slice(-LEVEL_AVG_N)); }
         else if (e.kind === "audio") setLost(e.lost);
         else {
-          setHistory((h) => addSlot(h, withoutOwnTx(e, txSlots.current)));
+          const heard = withoutOwnTx(e, txSlots.current);
+          setHistory((h) => addSlot(h, heard, listMaxRef.current));
+          const me = settingsRef.current?.callsign.toUpperCase() ?? "";
+          const near = heard.decodes.filter((d) => Math.abs(d.freq - rxRef.current) <= RX_WINDOW_HZ || (!!me && d.message.toUpperCase().split(" ").includes(me)));
+          if (near.length) setMineSlots((m) => [...m, { ...heard, decodes: near }].slice(-16));
           // how late decodes reach the screen, and what the waterfall costs, for the log
           requestAnimationFrame(() => {
             const shown = Date.now();
@@ -270,12 +368,15 @@ export function App() {
     ];
     api.getLog().then(setContacts).catch(() => setContacts([]));
     api.listOutputs().then((l) => setOutputNames(Object.fromEntries(l.map((o) => [o.id, o.name])))).catch(() => {});
-    api.getSettings().then((s) => {
-      setSettings(s);
-      if (s.callsign && usable(s)) connectRadio(s.radios.find((r) => r.id === s.active)!);
-    });
+    openApp();
     return () => unlisten.forEach((p) => p.then((f) => f()));
-  }, [connectRadio]);
+  }, [openApp]);
+  useEffect(() => {
+    if (boot.phase === "ready") api.appReady(boot.slow.join(","));
+    if (boot.phase === "ready" || boot.phase === "failed" || held) return;
+    const tick = setInterval(() => step({ kind: "tick" }), 1000);
+    return () => clearInterval(tick);
+  }, [boot.phase, boot.slow, step, held]);
 
   const subscribe = useCallback((draw: (binHz: number, bins: number[]) => void) => {
     drawLine.current = draw;
@@ -295,7 +396,15 @@ export function App() {
     return w && { state: w.state, tip: workedTip(w, r.country ? countryName(r.country, r.flag) : "") };
   }, [logIndex, onBand, mode, prefs.worked]);
   const band = useMemo(() => visible(history, filter, myCall, 0, (r) => workedOf(r)?.state === "country"), [history, filter, myCall, workedOf]);
-  const mine = useMemo(() => withSent(visible(history, "rx", myCall, rxHz), txLog, myCall).filter((s) => s.startMs >= mineSince).slice(-16), [history, myCall, rxHz, txLog, mineSince]);
+  const mine = useMemo(() => withSent(visible(mineSlots, "rx", myCall, rxHz), txLog, myCall).filter((s) => s.startMs >= mineSince).slice(-16), [mineSlots, myCall, rxHz, txLog, mineSince]);
+  // a new Rx frequency starts the pane fresh, as in MSHV and WSJT-X
+  // (from the start of the slot in progress: its decodes come after the click)
+  const freshMine = useCallback(() => {
+    const slot = slotMsOf(modeRef.current);
+    setMineSince(Math.floor(Date.now() / slot) * slot);
+    setMineSlots([]);
+  }, []);
+  useEffect(freshMine, [rxHz, freshMine]);
   const markers = useMemo(() => (history.length ? visible(history.slice(-1), "all", myCall)[0]?.rows.filter((r) => r.info.call) ?? [] : []), [history, myCall]);
 
   const me = useMemo(() => ({ call: myCall, grid: settings?.grid ?? "" }), [myCall, settings?.grid]);
@@ -325,6 +434,7 @@ export function App() {
   const txBlocked =
     !active?.output ? t("block.output") :
     !me.grid ? t("block.grid") :
+    waiting ? t("block.waiting") :
     active?.rig.model && active.rig.ptt === "cat" && radio?.kind !== "state" ? t("block.cat") :
     clock?.ok === false ? t("block.clock") : null;
 
@@ -421,8 +531,31 @@ export function App() {
   const radioText = radio?.kind === "lost" ? knownError(radio.reason) ?? t("radio.lostWhy", { why: radio.reason }) : tuned ? t("radio.mode", { mode: tuned.mode }) : t("radio.noCat");
   const firstRun = !!settings && (!settings.callsign || !usable(settings));
 
+  // nothing of the main screen before the settings: it would flash the defaults
+  if (!settings) return <Loading boot={boot} onRetry={retryOpen} />;
+  const nameOf = (r: api.Radio) => radioName(r, settings.radios.indexOf(r));
+  const waitingFor = waiting && settings.radios.find((r) => r.id === waiting.radioId);
+  const bootChoice = choosing ? (
+    <div className="bootask">
+      <p>{t("boot.choose", { from: nameOf(choosing.from) })}</p>
+      <div className="acts">
+        {choosing.ids.map((id) => settings.radios.find((r) => r.id === id)).filter((r): r is api.Radio => !!r).map((r) => (
+          <button key={r.id} type="button" className="btn go" onClick={async () => { setChoosing(null); await makeActive(settings, r); openWith(r); }}>{nameOf(r)}</button>
+        ))}
+      </div>
+    </div>
+  ) : waitingFor ? (
+    <div className="bootask">
+      <h3>{t("boot.waitTitle", { r: nameOf(waitingFor) })}</h3>
+      <p>{t("boot.waitText")}</p>
+      <p className="muted">⏳ {t("boot.waiting")}</p>
+      <div className="acts"><button type="button" className="btn go" onClick={() => openWith(waitingFor, false)}>{t("boot.openAnyway")}</button></div>
+    </div>
+  ) : undefined;
+
   return (
     <>
+      {boot.phase !== "ready" && <Loading boot={boot} onRetry={retryOpen}>{bootChoice}</Loading>}
       <header className="bar">
         <div className="side">
         <div className="brand">open<span>ft</span></div>
@@ -430,7 +563,9 @@ export function App() {
         <Health items={[
           { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
           { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", text: audioText },
-          ...(active?.rig.model ? [{ id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
+          ...(active?.rig.model ? [waiting
+            ? { id: "radio", state: "warn", text: t("health.waiting", { r: radioName(active, settings.radios.indexOf(active)) }) } as Status
+            : { id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
           ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
           ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
         ]} />
@@ -454,6 +589,13 @@ export function App() {
         </div>
       </header>
       <UpdateBar busy={!!onAir || !!qso} halt={stopTx} />
+      {switched && (
+        <div className="update" role="status">
+          <span>{t("boot.switched", { to: nameOf(switched.to), from: nameOf(switched.from) })}</span>
+          <button type="button" className="btn plain" onClick={() => { setSwitched(null); switchRadio(switched.from.id); }}>{t("boot.back", { from: nameOf(switched.from) })}</button>
+          <button type="button" className="ghost" aria-label={t("set.close")} onClick={() => setSwitched(null)}>✕</button>
+        </div>
+      )}
 
       <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
@@ -472,7 +614,7 @@ export function App() {
         <section className="pane">
           <header>
             <h2>{t("pane.mine")}</h2><span className="raw mono">{rxHz} Hz</span>
-            <button className="ghost" onClick={() => setMineSince(Date.now())}>{t("pane.clear")}</button>
+            <button className="ghost" onClick={freshMine}>{t("pane.clear")}</button>
           </header>
           <DecodeList slots={mine} worked={workedOf} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
           <Contacts list={(contacts ?? []).filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
