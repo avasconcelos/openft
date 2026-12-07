@@ -42,7 +42,7 @@ interface Props {
   markers: Row[];
   /** How each marked station relates to the log (a stripe, explained on hover). */
   worked: (r: Row) => { state: WorkedState; tip: string } | null;
-  /** A click moves the RX line; a right click (or Shift) the TX; dragging a tag moves its line, or both. */
+  /** A click moves the TX line; a right click the RX; Shift+click both; dragging a tag moves its line, or both. */
   onPick: (freq: number, which: LineTag["which"]) => void;
   onMarker: (call: string) => void;
 }
@@ -158,7 +158,7 @@ export function Waterfall({ advanced, slotS, subscribe, theme, colors, rxHz, txH
   };
   const pick = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.preventDefault();
-    onPick(freqAtX(e.clientX), e.button === 2 || e.shiftKey ? "tx" : "rx");
+    onPick(freqAtX(e.clientX), e.shiftKey ? "both" : e.button === 2 ? "rx" : "tx");
   };
   const drag = (which: LineTag["which"]) => (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
