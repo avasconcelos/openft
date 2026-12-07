@@ -9,7 +9,7 @@ import "./themes.css";
 import "./styles.css";
 import { App } from "./App";
 import * as api from "./api";
-import { errorLine } from "./crash";
+import { errorLine } from "./error-line";
 import { CrashGuard } from "./Crash";
 
 // what breaks outside a render still goes to the log, never silently away

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorLine } from "./crash";
+import { errorLine } from "./error-line";
 
 describe("errorLine", () => {
   it("says what kind, the message and where", () => {

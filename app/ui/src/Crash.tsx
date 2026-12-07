@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import * as api from "./api";
-import { errorLine } from "./crash";
+import { errorLine } from "./error-line";
 import { t } from "./i18n";
 import { useCopyReport } from "./Report";
 
