@@ -19,6 +19,8 @@ import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
 import { indexLog, workedState, workedTip, type WorkedScope, type WorkedState } from "./worked";
 import { humanError, knownError } from "./errors";
+import { bootStep, startBoot, type BootEvent } from "./boot";
+import { Loading } from "./Loading";
 import { localHm, localHms } from "./localtime";
 import { useInputVolume } from "./input-volume";
 import { VSlider } from "./VSlider";
@@ -205,9 +207,24 @@ export function App() {
     else await api.closeOutput();
     // another program holding the radio is closed first, with the person's OK
     if (r.rig.model && !(await clearRadioWay(r.rig.port))) setRadio({ kind: "lost", reason: t("way.declined") });
-    else if (r.rig.model) api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
+    else if (r.rig.model) await api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
     else api.rigConnect(NO_RIG).catch(() => {});
   }, []);
+
+  // opening: the settings, then the radio and the audio, behind the loading screen
+  const [boot, setBoot] = useState(() => startBoot(Date.now()));
+  const step = useCallback((ev: BootEvent) => setBoot((b) => bootStep(b, ev, Date.now())), []);
+  const openApp = useCallback(() => {
+    api.getSettings().then(async (s) => {
+      setSettings(s);
+      if (!s.callsign || !usable(s)) return step({ kind: "firstRun" });
+      step({ kind: "settings", ok: true });
+      step({ kind: "radio", ok: true });
+      await connectRadio(s.radios.find((r) => r.id === s.active)!);
+      step({ kind: "audio", ok: true });
+    }).catch((err) => step({ kind: "settings", ok: false, error: humanError(err) }));
+  }, [connectRadio, step]);
+  const retryOpen = () => { step({ kind: "retry" }); openApp(); };
 
   useEffect(() => {
     const unlisten = [
@@ -270,12 +287,15 @@ export function App() {
     ];
     api.getLog().then(setContacts).catch(() => setContacts([]));
     api.listOutputs().then((l) => setOutputNames(Object.fromEntries(l.map((o) => [o.id, o.name])))).catch(() => {});
-    api.getSettings().then((s) => {
-      setSettings(s);
-      if (s.callsign && usable(s)) connectRadio(s.radios.find((r) => r.id === s.active)!);
-    });
+    openApp();
     return () => unlisten.forEach((p) => p.then((f) => f()));
-  }, [connectRadio]);
+  }, [openApp]);
+  useEffect(() => {
+    if (boot.phase === "ready") api.appReady(boot.slow.join(","));
+    if (boot.phase === "ready" || boot.phase === "failed") return;
+    const tick = setInterval(() => step({ kind: "tick" }), 1000);
+    return () => clearInterval(tick);
+  }, [boot.phase, boot.slow, step]);
 
   const subscribe = useCallback((draw: (binHz: number, bins: number[]) => void) => {
     drawLine.current = draw;
@@ -421,8 +441,12 @@ export function App() {
   const radioText = radio?.kind === "lost" ? knownError(radio.reason) ?? t("radio.lostWhy", { why: radio.reason }) : tuned ? t("radio.mode", { mode: tuned.mode }) : t("radio.noCat");
   const firstRun = !!settings && (!settings.callsign || !usable(settings));
 
+  // nothing of the main screen before the settings: it would flash the defaults
+  if (!settings) return <Loading boot={boot} onRetry={retryOpen} />;
+
   return (
     <>
+      {boot.phase !== "ready" && <Loading boot={boot} onRetry={retryOpen} />}
       <header className="bar">
         <div className="side">
         <div className="brand">open<span>ft</span></div>
