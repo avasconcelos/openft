@@ -22,6 +22,7 @@ import { humanError, knownError } from "./errors";
 import { bootStep, startBoot, type BootEvent } from "./boot";
 import { Loading } from "./Loading";
 import { pickRadio, probeable } from "./radio-pick";
+import { retryDelay } from "./radio-wait";
 import { localHm, localHms } from "./localtime";
 import { useInputVolume } from "./input-volume";
 import { VSlider } from "./VSlider";
@@ -263,6 +264,27 @@ export function App() {
       setWaiting({ radioId: active.id, since: Date.now() });
     }).catch((err) => step({ kind: "settings", ok: false, error: humanError(err) }));
   }, [openWith, makeActive, step]);
+  // a radio that was off: asked again in the background until it answers. Not
+  // while Settings, the assistant or the log are open (they may use the port),
+  // and given up when the person picks another radio.
+  useEffect(() => {
+    if (!waiting || !settings || editing || logOpen) return;
+    const r = settings.radios.find((x) => x.id === waiting.radioId);
+    if (!r || settings.active !== r.id || !probeable(r)) return setWaiting(null);
+    let live = true;
+    const timer = setTimeout(async () => {
+      const answer = await api.probePort(r.rig.model, r.rig.port, r.rig.baud).catch(() => null);
+      if (!live) return;
+      if (answer == null) return setWaiting((w) => w && { ...w });
+      api.logUi("the radio answered: connecting");
+      setWaiting(null);
+      if (bootRef.current.phase !== "ready") openWith(r);
+      else api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
+    }, retryDelay(Date.now() - waiting.since));
+    return () => { live = false; clearTimeout(timer); };
+  }, [waiting, settings, editing, logOpen, openWith]);
+  const bootRef = useRef(boot);
+  bootRef.current = boot;
   const retryOpen = () => { step({ kind: "retry" }); openApp(); };
 
   useEffect(() => {
@@ -384,6 +406,7 @@ export function App() {
   const txBlocked =
     !active?.output ? t("block.output") :
     !me.grid ? t("block.grid") :
+    waiting ? t("block.waiting") :
     active?.rig.model && active.rig.ptt === "cat" && radio?.kind !== "state" ? t("block.cat") :
     clock?.ok === false ? t("block.clock") : null;
 
@@ -512,7 +535,9 @@ export function App() {
         <Health items={[
           { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
           { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", text: audioText },
-          ...(active?.rig.model ? [{ id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
+          ...(active?.rig.model ? [waiting
+            ? { id: "radio", state: "warn", text: t("health.waiting", { r: radioName(active, settings.radios.indexOf(active)) }) } as Status
+            : { id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
           ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
           ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
         ]} />
