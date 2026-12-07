@@ -8,13 +8,13 @@ A modern, easy FT8/FT4 client for amateur radio. openft aims to make weak-signal
 
 ## What it does
 
-- **FT8 and FT4:** it receives, decodes and transmits in both modes, with a waterfall you can tune (speed, contrast, brightness, span).
+- **FT8 and FT4:** it receives, decodes and transmits in both modes, with a waterfall you can tune (speed, contrast, brightness, span). On the waterfall, a click moves TX, a right click moves RX and Shift+click moves both; the RX and TX tags can be dragged.
 - **Readable decodes:**
   - each station shows its country and flag;
   - whoever called you, who is calling CQ and new countries stand out;
   - stations you already worked are marked, per band or on any band;
   - the band list keeps the latest messages (100, 200 or 500), and the pane for your frequency starts fresh when you pick one.
-- **Guided contacts:** click a station to call it, and openft sends each message of the exchange in turn. A Stop button is always on screen, and a watchdog stops transmitting after 6 minutes without input.
+- **Guided contacts:** click a station to listen to it, double-click it to call it, and openft sends each message of the exchange in turn. A Stop button is always on screen, and a watchdog stops transmitting after 6 minutes without input.
 - **Radio setup in plain words:** "New radio" opens a step-by-step assistant.
   - It finds the radio's CAT port and sound card without unplugging anything.
   - Live meters show which card hears the radio.
@@ -43,7 +43,7 @@ On Ubuntu 22.04 or newer, Debian 12 or newer, Zorin OS 17, Linux Mint 21 and the
 sudo apt install ./openft_*_amd64.deb
 ```
 
-It brings Hamlib's `rigctld` along. openft tells you when a new version is out and updates itself when you click **Update**.
+It brings Hamlib's `rigctld` along. openft tells you when a new version is out and updates itself when you click **Update**. You can also check by hand from the ☰ menu, which shows the version you have.
 
 ## Building
 

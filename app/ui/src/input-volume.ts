@@ -7,8 +7,10 @@ import * as api from "./api";
  * runs at a time and the last value wins. null: openft cannot set it.
  */
 /** `again`: read once more when it changes (e.g. the drawer opens; pavucontrol may have moved it). */
-export function useInputVolume(id: string | null | undefined, again?: unknown): [number | null, (v: number) => void] {
+export function useInputVolume(id: string | null | undefined, again?: unknown): [number | null, (v: number) => void, boolean] {
   const [vol, setVol] = useState<number | null>(null);
+  /** The last change did not reach the card: the slider moved, the sound did not. */
+  const [failed, setFailed] = useState(false);
   const busy = useRef(false);
   const next = useRef<number | null>(null);
   /** Bumped by every change: a read that started earlier must not undo it. */
@@ -25,10 +27,13 @@ export function useInputVolume(id: string | null | undefined, again?: unknown): 
     busy.current = true;
     const v = next.current;
     next.current = null;
-    await api.setInputVolume(id, v).catch(() => {});
+    await api.setInputVolume(id, v).then(() => setFailed(false), (e) => {
+      setFailed(true);
+      api.logUi(`could not set the input volume to ${v}%: ${e}`);
+    });
     busy.current = false;
     push();
   };
   const change = (v: number) => { changes.current++; setVol(v); next.current = v; push(); };
-  return [vol, change];
+  return [vol, change, failed];
 }

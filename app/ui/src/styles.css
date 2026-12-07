@@ -613,3 +613,10 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .loading .bootask { max-width:440px; display:grid; gap:10px; }
 .loading .bootask h3 { margin:0; font-size:19px; }
 .loading .bootask p { margin:0; }
+.volfail { display:block; max-width:120px; font-size:11px; color:var(--new); text-align:center; }
+/* RX and TX tags at the foot of their lines: draggable */
+.ftag { position:absolute; bottom:20px; transform:translateX(-50%); padding:1px 7px; border:0; border-radius:6px; font:600 11px "JetBrains Mono", monospace; color:#fff; cursor:ew-resize; touch-action:none; user-select:none; z-index:2; }
+.ftag.rx { background:var(--accent); }
+.ftag.tx { background:var(--tx); }
+.ftag.both { background:linear-gradient(90deg, var(--accent) 50%, var(--tx) 50%); }
+.ftag[data-tip]::after { right:auto; left:calc(100% + 8px); transform:translate(-4px,-50%); }

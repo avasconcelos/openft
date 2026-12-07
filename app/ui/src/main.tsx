@@ -8,9 +8,18 @@ import "flag-icons/css/flag-icons.min.css";
 import "./themes.css";
 import "./styles.css";
 import { App } from "./App";
+import * as api from "./api";
+import { errorLine } from "./error-line";
+import { CrashGuard } from "./Crash";
+
+// what breaks outside a render still goes to the log, never silently away
+window.addEventListener("error", (e) => api.logUi(errorLine("screen", e.error ?? e.message)));
+window.addEventListener("unhandledrejection", (e) => api.logUi(errorLine("promise", e.reason)));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <CrashGuard>
+      <App />
+    </CrashGuard>
   </StrictMode>,
 );

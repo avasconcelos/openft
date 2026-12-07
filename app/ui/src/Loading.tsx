@@ -1,9 +1,7 @@
-import { useState, type ReactNode } from "react";
-import * as api from "./api";
+import type { ReactNode } from "react";
 import type { Boot } from "./boot";
-import { humanError } from "./errors";
 import { t } from "./i18n";
-import { copyText, ReportBox } from "./Report";
+import { useCopyReport } from "./Report";
 
 /**
  * Covers the screen while openft opens, so the default layout never flashes
@@ -11,17 +9,7 @@ import { copyText, ReportBox } from "./Report";
  * the radio, choosing one).
  */
 export function Loading({ boot, onRetry, children }: { boot: Boot; onRetry: () => void; children?: ReactNode }) {
-  const [note, setNote] = useState<string | null>(null);
-  const [shown, setShown] = useState<{ text: string; path: string } | null>(null);
-  const copy = async () => {
-    try {
-      const [text, path] = await api.diagnostics(`${navigator.userAgent} boot ${boot.phase}`);
-      if (await copyText(text)) setNote(t("set.diagCopied", { path }));
-      else setShown({ text, path });
-    } catch (e) {
-      setNote(humanError(e));
-    }
-  };
+  const { copy, note, box } = useCopyReport(`boot ${boot.phase}`);
   const failed = boot.phase === "failed";
   return (
     <div className="loading" role="status" aria-live="polite">
@@ -44,7 +32,7 @@ export function Loading({ boot, onRetry, children }: { boot: Boot; onRetry: () =
           {note && <small className="muted">{note}</small>}
         </div>
       )}
-      {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
+      {box}
     </div>
   );
 }

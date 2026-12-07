@@ -1,4 +1,4 @@
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, message } from "@tauri-apps/plugin-dialog";
 import * as api from "./api";
 import { t } from "./i18n";
 
@@ -14,6 +14,11 @@ export async function clearRadioWay(port: string): Promise<boolean> {
   const names = [...new Set(list.map((o) => o.name))].join(", ");
   const ok = await ask(t("way.text", { list: names }), { title: t("way.title"), kind: "warning", okLabel: t("way.ok"), cancelLabel: t("way.no") });
   api.logUi(`in the way of the radio: ${names}; ${ok ? "closing" : "not now"}`).catch(() => {});
-  if (ok) await api.clearWay(port).catch(() => {});
-  return ok;
+  if (!ok) return false;
+  // could not close it: the person has to, or the radio stays busy
+  return api.clearWay(port).then(() => true, async (e) => {
+    api.logUi(`could not close ${names}: ${e}`);
+    await message(t("way.failed", { list: names }), { title: t("way.title"), kind: "error" });
+    return false;
+  });
 }

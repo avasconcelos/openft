@@ -20,7 +20,7 @@ export function RigFields({ value, onChange, label }: {
   const [testing, setTesting] = useState(false);
   useEffect(() => {
     api.rigModels().then(setModels).catch((e) => { setModels([]); setTest({ ok: false, text: humanError(e) }); });
-    api.rigPorts().then(setPorts).catch(() => {});
+    api.rigPorts().then(setPorts).catch((e) => setTest({ ok: false, text: t("wz.listFailed", { err: humanError(e) }) }));
   }, []);
   const makers = useMemo(() => {
     const by = new Map<string, { id: number; name: string }[]>();

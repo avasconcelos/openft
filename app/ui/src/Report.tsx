@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import * as api from "./api";
+import { humanError } from "./errors";
 import { t } from "./i18n";
 
 /**
@@ -51,4 +53,24 @@ export function ReportBox({ text, path, onClose }: { text: string; path?: string
       </div>
     </div>
   );
+}
+
+/**
+ * "Copy report" outside Settings (opening, a crash): copies the diagnostics,
+ * or shows them in a box when the clipboard refuses. `where` goes in the report.
+ */
+export function useCopyReport(where: string) {
+  const [note, setNote] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ text: string; path: string } | null>(null);
+  const copy = async () => {
+    try {
+      const [text, path] = await api.diagnostics(`${navigator.userAgent} ${where}`);
+      if (await copyText(text)) setNote(t("set.diagCopied", { path }));
+      else setShown({ text, path });
+    } catch (e) {
+      setNote(humanError(e));
+    }
+  };
+  const box = shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />;
+  return { copy, note, box };
 }

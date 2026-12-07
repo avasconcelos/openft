@@ -12,7 +12,8 @@ import type { Status } from "./health-state";
 import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
-import { UpdateBar } from "./Update";
+import { UpdateBar, useUpdates } from "./Update";
+import { menuItem } from "./update-state";
 import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText, omlogText, NO_OMLOG } from "./Settings";
 import { HzField, OutputDrawer, TxBar } from "./Tx";
 import { hideTip, showText, showTip, TipLayer } from "./Tip";
@@ -131,7 +132,7 @@ export function App() {
   const active = settings?.radios.find((r) => r.id === settings.active) ?? null;
   /** Bumped after openft sets a card's volume itself, so the slider reads it again. */
   const [volSet, setVolSet] = useState(0);
-  const [inVol, setCardVol] = useInputVolume(active?.input, `${drawer} ${volSet}`);
+  const [inVol, setCardVol, volFailed] = useInputVolume(active?.input, `${drawer} ${volSet}`);
   // the RX and TX levels belong to the radio: saved once the slider rests
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -226,6 +227,9 @@ export function App() {
 
   // opening: the settings, then the radio and the audio, behind the loading screen
   const [boot, setBoot] = useState(() => startBoot(Date.now()));
+  // new versions: Stop runs first, through a ref (stopTx is defined further down)
+  const stopRef = useRef<() => void>(() => {});
+  const upd = useUpdates(() => stopRef.current());
   const step = useCallback((ev: BootEvent) => setBoot((b) => bootStep(b, ev, Date.now())), []);
   // while the person decides (a radio to use, or to open anyway) the deadlines wait
   const [held, setHeld] = useState(false);
@@ -461,6 +465,7 @@ export function App() {
     if (!holdTx) setTxHz(freq);
     startTx({ ...q, freq });
   };
+  stopRef.current = () => stopTx();
   const stopTx = () => {
     api.txHalt();
     setQso(null);
@@ -486,16 +491,16 @@ export function App() {
     }).catch(() => {});
   }, [dialHz, mode, qso, onAir, rxHz, txHz, myCall, settings?.grid, active?.name, me]);
 
-  const pick = (freq: number, shift: boolean) => {
-    if (shift) return setTxHz(freq);
-    setRxHz(freq);
-    if (!holdTx) setTxHz(freq);
+  /** Moves a line on the waterfall. Only the TX line sends: it moves on its own, or when a contact starts. */
+  const pick = (freq: number, which: "rx" | "tx" | "both") => {
+    if (which !== "tx") setRxHz(freq);
+    if (which !== "rx") setTxHz(freq);
   };
   const choose = (r: Row) => {
     // clicking the selected station again lets it go
     if (r.info.call && r.info.call === selected) return setSelected(null);
     setSelected(r.info.call);
-    pick(Math.round(r.freq), false);
+    setRxHz(Math.round(r.freq)); // listen to it; TX moves only when the contact starts
   };
   // Esc lets the selection go too
   useEffect(() => {
@@ -559,7 +564,9 @@ export function App() {
       <header className="bar">
         <div className="side">
         <div className="brand">open<span>ft</span></div>
-        <Menu align="left" className="pick mainmenu" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")]]} />
+        <Menu align="left" className="pick mainmenu" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")], "-",
+          upd.state.kind === "found" ? [t("upd.menuInstall", { v: upd.state.version }), () => (onAir || qso ? upd.setLater(false) : upd.install())]
+            : [t(menuItem(upd.state).key, { cur: upd.current }), () => upd.look(true)]]} />
         <Health items={[
           { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
           { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", text: audioText },
@@ -568,6 +575,7 @@ export function App() {
             : { id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
           ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
           ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
+          ...(upd.state.kind === "found" ? [{ id: "update", state: "warn", text: t("upd.health", { v: upd.state.version }) } as Status] : []),
         ]} />
         </div>
         <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
@@ -588,7 +596,7 @@ export function App() {
         </div>
         </div>
       </header>
-      <UpdateBar busy={!!onAir || !!qso} halt={stopTx} />
+      <UpdateBar u={upd} busy={!!onAir || !!qso} />
       {switched && (
         <div className="update" role="status">
           <span>{t("boot.switched", { to: nameOf(switched.to), from: nameOf(switched.from) })}</span>
@@ -600,7 +608,7 @@ export function App() {
       <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
       <main className={advanced ? "advanced" : ""}>
-        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => pick(hz, false)} volume={inVol} onVolume={setInVol} />
+        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={setRxHz} volume={inVol} onVolume={setInVol} volFailed={volFailed} />
         <section className="pane">
           <header>
             <h2>{t("pane.band")}</h2>
@@ -622,7 +630,7 @@ export function App() {
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={setTxHz} power={power} onPower={(v) => {
           setPower(v);
           keepLevel({ txLevel: v });
-          api.txGain(v / 100).catch(() => {});
+          api.txGain(v / 100).catch((err) => setTxError(t("tx.gainFailed", { err: humanError(err) })));
         }} />
       </main>
 
@@ -682,7 +690,7 @@ function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots
           {s.rows.map((r, i) => {
             const w = worked(r);
             return (
-            <div key={i} className={`row${r.tx ? " sent" : ""}${w ? ` w-${w.state}` : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
+            <div key={`${i} ${r.message}`} className={`row${r.tx ? " sent" : ""}${w ? ` w-${w.state}` : ""}`} aria-selected={!r.tx && !!r.info.call && r.info.call === selected} onClick={() => !r.tx && onPick(r)} onDoubleClick={() => !r.tx && onReply(r)}>
               {r.flag ? <span className={`flag fi fi-${r.flag}`} title={r.country ?? ""} /> : <span />}
               <span className="call"><span className="c" onMouseEnter={w ? (e) => showText(e, w.tip) : undefined} onMouseLeave={hideTip}>{r.info.call ?? "—"}</span><span className="where">{[r.country && countryName(r.country, r.flag), r.info.grid].filter(Boolean).join(" · ")}</span></span>
               <span className={`text mono k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
@@ -734,7 +742,7 @@ function Bars({ snr }: { snr: number }) {
   );
 }
 
-function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz, volume, onVolume }: { open: boolean; onToggle: () => void; level: number | null; avg: number | null; rxHz: number; onRxHz: (hz: number) => void; volume: number | null; onVolume: (v: number) => void }) {
+function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz, volume, onVolume, volFailed }: { open: boolean; onToggle: () => void; level: number | null; avg: number | null; rxHz: number; onRxHz: (hz: number) => void; volume: number | null; onVolume: (v: number) => void; volFailed: boolean }) {
   const pct = (db: number) => `${(Math.min(db, LEVEL_MAX) / LEVEL_MAX) * 100}%`;
   const hint = level === null ? "none" : level < LEVEL_LOW ? "low" : level > LEVEL_HIGH ? "high" : "good";
   return (
@@ -755,6 +763,7 @@ function InputDrawer({ open, onToggle, level, avg, rxHz, onRxHz, volume, onVolum
             {volume !== null && <VSlider value={Math.min(100, volume)} onChange={onVolume} label={t("rx.volume")} />}
           </div>
           <span className="val">{level === null ? "--" : Math.round(level)} dB</span>
+          {volFailed && <small className="volfail" role="alert">{t("rx.volFailed")}</small>}
           {volume !== null && <span className="vol" title={t("rx.volume")}>{t("rx.volShort", { v: volume })}</span>}
           <span className={`hint ${hint === "good" ? "ok" : "bad"}`}>{t(`rx.${hint}`)}</span>
           <HzField label={t("tune.rx")} value={rxHz} onChange={onRxHz} />
