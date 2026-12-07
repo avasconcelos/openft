@@ -496,8 +496,8 @@ async fn find_wsjtx(app: AppHandle) -> Option<wsjtx_import::Found> {
 }
 
 #[tauri::command]
-fn rig_models() -> Result<Vec<ModelOut>, String> {
-    let list = openft_rig::models().map_err(|e| e.to_string())?;
+async fn rig_models(app: AppHandle) -> Result<Vec<ModelOut>, String> {
+    let list = off_main(app, |_| openft_rig::models().map_err(|e| e.to_string())).await?;
     Ok(list
         .into_iter()
         .map(|m| ModelOut {
@@ -557,12 +557,31 @@ async fn clear_way(port: String) -> Vec<others::Other> {
     .unwrap_or_default()
 }
 
-#[tauri::command]
-fn rig_connect(
+/// Runs `f` off the main thread: a command there freezes the screen while
+/// it waits (starting rigctld, a radio that does not answer).
+async fn off_main<T: Send + 'static>(
     app: AppHandle,
-    state: State<AppState>,
+    f: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || f(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn rig_connect(
+    app: AppHandle,
     rig: rig::RigSettings,
 ) -> Result<Option<rig::RigEvent>, String> {
+    off_main(app, move |app| rig_connect_now(app, rig)).await
+}
+
+fn rig_connect_now(
+    app: &AppHandle,
+    rig: rig::RigSettings,
+) -> Result<Option<rig::RigEvent>, String> {
+    let state = app.state::<AppState>();
+    let app = app.clone();
     // lock order: transmitter, then rig
     let transmitter = state.transmitter.lock().map_err(|e| e.to_string())?;
     let mut slot = state.rig.lock().map_err(|e| e.to_string())?;
@@ -767,10 +786,14 @@ fn find_radio_now(model: u32, bauds: &[u32], claimed: &[String]) -> Found {
 
 /// Tunes the radio. Does not transmit.
 #[tauri::command]
-fn rig_set_freq(state: State<AppState>, hz: u64) -> Result<(), String> {
-    let slot = state.rig.lock().map_err(|e| e.to_string())?;
-    let conn = slot.as_ref().ok_or("the radio is not connected")?;
-    conn.set_frequency(hz).map_err(|e| e.to_string())
+async fn rig_set_freq(app: AppHandle, hz: u64) -> Result<(), String> {
+    off_main(app, move |app| {
+        let state = app.state::<AppState>();
+        let slot = state.rig.lock().map_err(|e| e.to_string())?;
+        let conn = slot.as_ref().ok_or("the radio is not connected")?;
+        conn.set_frequency(hz).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
