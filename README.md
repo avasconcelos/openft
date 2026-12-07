@@ -12,9 +12,20 @@ A modern, easy FT8/FT4 client for amateur radio. openft aims to make weak-signal
 - **Readable decodes:**
   - each station shows its country and flag;
   - whoever called you, who is calling CQ and new countries stand out;
-  - stations you already worked are marked, per band or on any band.
+  - stations you already worked are marked, per band or on any band;
+  - the band list keeps the latest messages (100, 200 or 500), and the pane for your frequency starts fresh when you pick one.
 - **Guided contacts:** click a station to call it, and openft sends each message of the exchange in turn. A Stop button is always on screen, and a watchdog stops transmitting after 6 minutes without input.
-- **Radio control:** CAT through [Hamlib](https://hamlib.github.io/) (`rigctld`), and PTT by VOX/audio (e.g. SignaLink) or by CAT. You can keep several radio profiles and switch between them in one click.
+- **Radio setup in plain words:** "New radio" opens a step-by-step assistant.
+  - It finds the radio's CAT port and sound card without unplugging anything.
+  - Live meters show which card hears the radio.
+  - It runs a guided 10-second test transmission that stops by itself on high SWR, too much power or no power.
+  - It never changes the radio's own settings: it asks you to.
+  - Every step has "Copy report", to send to whoever helps you.
+- **Radio control:** CAT through [Hamlib](https://hamlib.github.io/) (`rigctld`), and PTT by VOX/audio (e.g. SignaLink) or by CAT.
+  - You can keep several radio profiles and switch between them in one click; each keeps its own TX level and input volume.
+  - If another program still holds the radio (a leftover `rigctld`, MSHV…), openft offers to close it and free the radio.
+  - When the radio is off, openft says so and waits for it, or opens anyway and connects once it comes on. If another of your radios is on instead, it uses that one and tells you.
+- **Sound levels:** set the sound card's input volume and the TX level from openft, next to their meters.
 - **Clock check:** openft compares your clock with an NTP server and warns before a bad clock spoils your transmissions.
 - **Log:**
   - contacts are kept in ADIF, so you can edit, filter, import and export them;
@@ -22,7 +33,7 @@ A modern, easy FT8/FT4 client for amateur radio. openft aims to make weak-signal
 - **Works with other programs:** openft speaks the WSJT-X UDP protocol to GridTracker, CQRLOG, JTAlert and loggers, each on its own port, so they no longer fight over 2237.
 - **PSK Reporter:** openft reports the stations you hear, so you can see where the band is open.
 - **om-logger:** optionally, openft sends your contacts and live decodes to your [om-logger](https://omlogger.qsl.br/), and can take its address and key over from om-ingestion. Contacts that cannot go out wait on disk until the connection is back.
-- **Interface:** in Portuguese, English and Spanish, with several themes.
+- **Interface:** in Portuguese, English and Spanish, with several themes. Times on screen are local; the log and everything sent stay in UTC.
 
 ## Installing
 
