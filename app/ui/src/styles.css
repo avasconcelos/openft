@@ -610,3 +610,6 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .loading .acts { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
 @keyframes loadbar { 0%,100% { transform:scaleY(.25); } 50% { transform:scaleY(1); } }
 @media (prefers-reduced-motion: reduce) { .loading .bars i { animation:none; transform:scaleY(.6); } }
+.loading .bootask { max-width:440px; display:grid; gap:10px; }
+.loading .bootask h3 { margin:0; font-size:19px; }
+.loading .bootask p { margin:0; }

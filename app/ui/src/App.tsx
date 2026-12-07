@@ -21,6 +21,7 @@ import { indexLog, workedState, workedTip, type WorkedScope, type WorkedState } 
 import { humanError, knownError } from "./errors";
 import { bootStep, startBoot, type BootEvent } from "./boot";
 import { Loading } from "./Loading";
+import { pickRadio, probeable } from "./radio-pick";
 import { localHm, localHms } from "./localtime";
 import { useInputVolume } from "./input-volume";
 import { VSlider } from "./VSlider";
@@ -186,7 +187,7 @@ export function App() {
   }, [drawer, outOpen, rxHz, txHz, power, radioBand, contactsOpen, mode]);
 
   /** Listens to, feeds and controls radio `r` (stopping any transmission first). */
-  const connectRadio = useCallback(async (r: api.Radio | null) => {
+  const connectRadio = useCallback(async (r: api.Radio | null, withRig = true) => {
     api.txHalt().catch(() => {});
     setQso(null);
     setLost(null);
@@ -206,7 +207,8 @@ export function App() {
     if (r.output) await api.openOutput(r.output, level / 100).catch((err) => setTxError(humanError(err)));
     else await api.closeOutput();
     // another program holding the radio is closed first, with the person's OK
-    if (r.rig.model && !(await clearRadioWay(r.rig.port))) setRadio({ kind: "lost", reason: t("way.declined") });
+    if (!withRig) api.rigConnect(NO_RIG).catch(() => {});
+    else if (r.rig.model && !(await clearRadioWay(r.rig.port))) setRadio({ kind: "lost", reason: t("way.declined") });
     else if (r.rig.model) await api.rigConnect(r.rig).then(setRadio).catch((err) => setRadio({ kind: "lost", reason: humanError(err) }));
     else api.rigConnect(NO_RIG).catch(() => {});
   }, []);
@@ -214,16 +216,53 @@ export function App() {
   // opening: the settings, then the radio and the audio, behind the loading screen
   const [boot, setBoot] = useState(() => startBoot(Date.now()));
   const step = useCallback((ev: BootEvent) => setBoot((b) => bootStep(b, ev, Date.now())), []);
+  // while the person decides (a radio to use, or to open anyway) the deadlines wait
+  const [held, setHeld] = useState(false);
+  const [choosing, setChoosing] = useState<{ from: api.Radio; ids: string[] } | null>(null);
+  const [waiting, setWaiting] = useState<{ radioId: string; since: number } | null>(null);
+  const [switched, setSwitched] = useState<{ from: api.Radio; to: api.Radio } | null>(null);
+  const openWith = useCallback(async (r: api.Radio, withRig = true) => {
+    setHeld(false);
+    step({ kind: "radio", ok: true });
+    await connectRadio(r, withRig);
+    step({ kind: "audio", ok: true });
+  }, [connectRadio, step]);
+  /** Makes `r` the active radio, saved, without connecting it. */
+  const makeActive = useCallback(async (s: api.Settings, r: api.Radio) => {
+    const next = { ...s, active: r.id };
+    await api.saveSettings(next).catch((err) => api.logUi(`opening: could not save the radio in use: ${humanError(err)}`));
+    setSettings(next);
+    return next;
+  }, []);
   const openApp = useCallback(() => {
     api.getSettings().then(async (s) => {
       setSettings(s);
       if (!s.callsign || !usable(s)) return step({ kind: "firstRun" });
       step({ kind: "settings", ok: true });
-      step({ kind: "radio", ok: true });
-      await connectRadio(s.radios.find((r) => r.id === s.active)!);
-      step({ kind: "audio", ok: true });
+      const active = s.radios.find((r) => r.id === s.active)!;
+      // a radio without CAT, or on a rigctld already running, cannot be asked if it is on
+      if (!probeable(active)) return openWith(active);
+      // another program holding a radio is closed first, with the person's OK
+      setHeld(true);
+      await clearRadioWay("");
+      setHeld(false);
+      const askable = s.radios.filter(probeable);
+      const answers: Record<string, boolean> = Object.fromEntries(await Promise.all(askable.map(async (r) =>
+        [r.id, (await api.probePort(r.rig.model, r.rig.port, r.rig.baud).catch(() => null)) != null] as const)));
+      const p = pickRadio(active.id, answers);
+      api.logUi(`opening: radios answering ${JSON.stringify(answers)}: ${p.kind}`);
+      if (p.kind === "active") return openWith(active);
+      if (p.kind === "switch") {
+        const to = s.radios.find((r) => r.id === p.to)!;
+        await makeActive(s, to);
+        setSwitched({ from: active, to });
+        return openWith(to);
+      }
+      setHeld(true);
+      if (p.kind === "choose") return setChoosing({ from: active, ids: p.ids });
+      setWaiting({ radioId: active.id, since: Date.now() });
     }).catch((err) => step({ kind: "settings", ok: false, error: humanError(err) }));
-  }, [connectRadio, step]);
+  }, [openWith, makeActive, step]);
   const retryOpen = () => { step({ kind: "retry" }); openApp(); };
 
   useEffect(() => {
@@ -292,10 +331,10 @@ export function App() {
   }, [openApp]);
   useEffect(() => {
     if (boot.phase === "ready") api.appReady(boot.slow.join(","));
-    if (boot.phase === "ready" || boot.phase === "failed") return;
+    if (boot.phase === "ready" || boot.phase === "failed" || held) return;
     const tick = setInterval(() => step({ kind: "tick" }), 1000);
     return () => clearInterval(tick);
-  }, [boot.phase, boot.slow, step]);
+  }, [boot.phase, boot.slow, step, held]);
 
   const subscribe = useCallback((draw: (binHz: number, bins: number[]) => void) => {
     drawLine.current = draw;
@@ -443,10 +482,29 @@ export function App() {
 
   // nothing of the main screen before the settings: it would flash the defaults
   if (!settings) return <Loading boot={boot} onRetry={retryOpen} />;
+  const nameOf = (r: api.Radio) => radioName(r, settings.radios.indexOf(r));
+  const waitingFor = waiting && settings.radios.find((r) => r.id === waiting.radioId);
+  const bootChoice = choosing ? (
+    <div className="bootask">
+      <p>{t("boot.choose", { from: nameOf(choosing.from) })}</p>
+      <div className="acts">
+        {choosing.ids.map((id) => settings.radios.find((r) => r.id === id)).filter((r): r is api.Radio => !!r).map((r) => (
+          <button key={r.id} type="button" className="btn go" onClick={async () => { setChoosing(null); await makeActive(settings, r); openWith(r); }}>{nameOf(r)}</button>
+        ))}
+      </div>
+    </div>
+  ) : waitingFor ? (
+    <div className="bootask">
+      <h3>{t("boot.waitTitle", { r: nameOf(waitingFor) })}</h3>
+      <p>{t("boot.waitText")}</p>
+      <p className="muted">⏳ {t("boot.waiting")}</p>
+      <div className="acts"><button type="button" className="btn go" onClick={() => openWith(waitingFor, false)}>{t("boot.openAnyway")}</button></div>
+    </div>
+  ) : undefined;
 
   return (
     <>
-      {boot.phase !== "ready" && <Loading boot={boot} onRetry={retryOpen} />}
+      {boot.phase !== "ready" && <Loading boot={boot} onRetry={retryOpen}>{bootChoice}</Loading>}
       <header className="bar">
         <div className="side">
         <div className="brand">open<span>ft</span></div>
@@ -478,6 +536,13 @@ export function App() {
         </div>
       </header>
       <UpdateBar busy={!!onAir || !!qso} halt={stopTx} />
+      {switched && (
+        <div className="update" role="status">
+          <span>{t("boot.switched", { to: nameOf(switched.to), from: nameOf(switched.from) })}</span>
+          <button type="button" className="btn plain" onClick={() => { setSwitched(null); switchRadio(switched.from.id); }}>{t("boot.back", { from: nameOf(switched.from) })}</button>
+          <button type="button" className="ghost" aria-label={t("set.close")} onClick={() => setSwitched(null)}>✕</button>
+        </div>
+      )}
 
       <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={setSelected} />
 
