@@ -59,6 +59,37 @@ pub fn line(area: &str, msg: &str) {
     let _ = log.file.write_all(text.as_bytes());
 }
 
+/// The text of a panic.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "(no message)".into())
+}
+
+/// A panic in any thread (the audio, the radio…) goes to the log, with where
+/// it happened, so "Copy diagnostics" shows it; then the usual report.
+pub fn log_panics() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let at = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        line(
+            "panic",
+            &format!(
+                "in {} at {at}: {}",
+                thread.name().unwrap_or("a thread"),
+                panic_message(info.payload())
+            ),
+        );
+        usual(info);
+    }));
+}
+
 /// The last `n` lines, oldest first.
 pub fn tail(n: usize) -> String {
     let path = LOG
@@ -81,6 +112,16 @@ fn last_lines(text: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_message_is_read_from_str_and_string() {
+        let a: Box<dyn std::any::Any + Send> = Box::new("boom");
+        let b: Box<dyn std::any::Any + Send> = Box::new(String::from("bang 2"));
+        let c: Box<dyn std::any::Any + Send> = Box::new(42);
+        assert_eq!(panic_message(a.as_ref()), "boom");
+        assert_eq!(panic_message(b.as_ref()), "bang 2");
+        assert_eq!(panic_message(c.as_ref()), "(no message)");
+    }
 
     #[test]
     fn lines_are_stamped_in_utc_to_the_millisecond() {

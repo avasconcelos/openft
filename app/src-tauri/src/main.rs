@@ -952,6 +952,7 @@ fn main() {
             if let Ok(dir) = app.path().app_log_dir() {
                 applog::init(&dir);
             }
+            applog::log_panics();
             applog::line(
                 "start",
                 &format!(
