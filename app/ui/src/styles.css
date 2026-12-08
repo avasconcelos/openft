@@ -74,7 +74,7 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .chips button[aria-pressed="true"] { border-color:var(--accent); color:var(--text); background:color-mix(in srgb, var(--accent) 14%, transparent); }
 .ghost { margin-left:auto; border:1px solid var(--line); background:none; border-radius:6px; padding:1px 10px; cursor:pointer; color:var(--muted); font-size:13px; }
 .ghost:hover { color:var(--text); border-color:var(--muted); }
-.scroll { flex:1; min-height:0; overflow:auto; padding:0 8px 10px; }
+.scroll { flex:1; min-height:0; overflow:auto; contain:paint; padding:0 8px 10px; }
 .slot-sep { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:11px; padding:6px 6px 2px; }
 .slot-sep::after { content:""; flex:1; height:1px; background:var(--line); }
 .row { display:grid; grid-template-columns:22px minmax(96px,124px) 1fr auto auto; align-items:center; gap:10px; padding:4px 8px; border-radius:7px; cursor:pointer; border:1px solid transparent; }
@@ -623,13 +623,14 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .ftag.both { background:linear-gradient(90deg, var(--accent) 50%, var(--tx) 50%); }
 .ftag[data-tip]::after { right:auto; left:calc(100% + 8px); transform:translate(-4px,-50%); }
 /* the station picked, pinned under the band list */
-.chosen { display:flex; align-items:center; gap:10px; padding:6px 12px; border-top:1px solid var(--line); background:color-mix(in srgb, var(--accent) 10%, var(--surface)); font-size:14px; cursor:default; user-select:none; }
+.chosen { display:flex; align-items:center; gap:10px; padding:6px 12px; border-top:1px solid var(--line); border-left:1px solid var(--line); background:color-mix(in srgb, var(--accent) 10%, var(--surface)); font-size:14px; cursor:default; user-select:none; }
 .chosen b { color:var(--accent); }
 .chosen .where { color:var(--muted); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chosen .ghost { padding:2px 8px; }
 .scroll { position:relative; }
 .tonew { position:sticky; bottom:8px; left:50%; z-index:3; display:block; margin:0 auto; padding:4px 12px; border:0; border-radius:14px; background:var(--accent); color:#fff; font-size:13px; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.3); }
 /* a new slot's rows rise in one by one instead of all popping at once */
-.pane .row { animation:rowin .32s ease-out both; }
+/* "backwards", not "both": once in, a row keeps no animated style, so WebKit drops its layer instead of keeping one per row */
+.pane .row { animation:rowin .32s ease-out backwards; }
 @keyframes rowin { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
 @media (prefers-reduced-motion: reduce) { .pane .row { animation:none; } }
