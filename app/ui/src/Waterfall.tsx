@@ -48,9 +48,11 @@ interface Props {
   onPick: (freq: number, which: LineTag["which"]) => void;
   // a click on a call heard on the band: RX goes to it and it becomes the station picked
   onMarker: (call: string, freq: number) => void;
+  /** A contact is running: clicks are turned down (App says why). */
+  locked: boolean;
 }
 
-export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker }: Props) {
+export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker, locked }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(1000);
   const [left, setLeft] = useState(slotS);
@@ -173,7 +175,7 @@ export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz,
   };
 
   return (
-    <div className="wf-wrap">
+    <div className={`wf-wrap${locked ? " locked" : ""}`}>
       <canvas className="wf" ref={canvas} onPointerDown={pick} onContextMenu={(e) => e.preventDefault()} aria-label={t("wf.label")} />
       {markers.map((m) => {
         const w = worked(m);

@@ -69,7 +69,7 @@ export function visible(history: Slot[], filter: Filter, myCall: string, rxHz = 
     filter === "all" ||
     (filter === "cq" && r.info.kind === "cq") ||
     (filter === "me" && r.info.kind === "me") ||
-    (filter === "rx" && (r.info.kind === "me" || Math.abs(r.freq - rxHz) <= RX_WINDOW_HZ)) ||
+    (filter === "rx" && Math.abs(r.freq - rxHz) <= RX_WINDOW_HZ) ||
     (filter === "new" && isNew(r));
   return history
     .map((s) => ({ label: s.label, startMs: s.startMs, rows: s.decodes.map((d) => ({ ...d, slotMs: s.startMs, info: parse(d.message, myCall) })).filter(keep) }))
@@ -79,6 +79,12 @@ export function visible(history: Slot[], filter: Filter, myCall: string, rxHz = 
 /** Drops the decodes of a slot we transmitted in: we only hear ourselves then. */
 export function withoutOwnTx(slot: Slot, txSlotsMs: number[]): Slot {
   return txSlotsMs.includes(slot.startMs) ? { ...slot, decodes: [] } : slot;
+}
+
+/** What we sent that belongs on the Rx frequency: sent there, or to a station heard there. */
+export function sentAtRx<T extends { message: string; freq: number }>(sent: T[], heard: ShownSlot[], rxHz: number): T[] {
+  const there = new Set(heard.flatMap((s) => s.rows.map((r) => r.info.call)).filter(Boolean));
+  return sent.filter((t) => Math.abs(t.freq - rxHz) <= RX_WINDOW_HZ || there.has(t.message.split(" ")[0]));
 }
 
 /** Adds our transmissions to a list of slots, in time order. */

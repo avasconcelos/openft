@@ -44,7 +44,7 @@ select {
 select option { background:var(--raised); color:var(--text); }
 
 /* ---------- waterfall ---------- */
-.wf-wrap { position:relative; border-bottom:1px solid var(--line); background:var(--wf0); }
+.wf-wrap { position:relative; z-index:2; isolation:isolate; border-bottom:1px solid var(--line); background:var(--wf0); }
 canvas.wf { display:block; width:100%; height:130px; cursor:crosshair; user-select:none; touch-action:none; }
 .wf-scale { display:flex; justify-content:space-between; padding:1px 14px 2px; font-size:11px; color:var(--muted); background:var(--surface); }
 .marker {
@@ -79,7 +79,7 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .slot-sep::after { content:""; flex:1; height:1px; background:var(--line); }
 .row { display:grid; grid-template-columns:22px minmax(96px,124px) 1fr auto auto; align-items:center; gap:10px; padding:4px 8px; border-radius:7px; cursor:pointer; border:1px solid transparent; }
 .row:hover { background:var(--surface); }
-.row[aria-selected="true"] { background:var(--raised); border-color:var(--accent); }
+/* the station picked stands out in the chip under the list, not on each of its rows */
 .row.fresh { animation:arrive 1.2s ease-out; }
 @keyframes arrive { from { background:color-mix(in srgb, var(--accent) 22%, transparent); } }
 .flag { font-size:16px; line-height:1; }
@@ -157,6 +157,11 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .nextmsg { text-align:center; }
 .nextmsg small { color:var(--muted); font-size:11px; }
 .nextmsg .mono { font-size:14px; }
+.nextmsg.locked small { color:var(--new); font-size:13px; }
+/* a contact is running: the waterfall and the stations do not take clicks */
+/* on every part of them, those with a tip of their own too, and with no hover that looks like a click would work */
+.wf-wrap.locked canvas, .wf-wrap.locked .marker, .wf-wrap.locked .ftag, main.locked .pane .row, main.locked .pane .row *, main.locked .chosen, main.locked .chosen * { cursor:not-allowed; }
+main.locked .pane .row:hover { background:none; }
 .btn { border:0; border-radius:8px; padding:7px 14px; font-weight:700; cursor:pointer; white-space:nowrap; }
 .btn.go { background:var(--accent); color:var(--bg); }
 .btn.stop { background:none; border:2px solid var(--me); color:var(--me); padding:5px 12px; }
@@ -623,14 +628,16 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .ftag.both { background:linear-gradient(90deg, var(--accent) 50%, var(--tx) 50%); }
 .ftag[data-tip]::after { right:auto; left:calc(100% + 8px); transform:translate(-4px,-50%); }
 /* the station picked, pinned under the band list */
-.chosen { display:flex; align-items:center; gap:10px; padding:6px 12px; border-top:1px solid var(--line); border-left:1px solid var(--line); background:color-mix(in srgb, var(--accent) 10%, var(--surface)); font-size:14px; cursor:default; user-select:none; }
+.chosen { display:flex; align-items:center; gap:10px; margin:4px 8px 8px; padding:6px 12px; border:1px solid var(--accent); border-radius:7px; background:color-mix(in srgb, var(--accent) 10%, var(--surface)); font-size:14px; cursor:default; user-select:none; }
 .chosen b { color:var(--accent); }
 .chosen .where { color:var(--muted); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chosen .ghost { padding:2px 8px; }
 .scroll { position:relative; }
 .tonew { position:sticky; bottom:8px; left:50%; z-index:3; display:block; margin:0 auto; padding:4px 12px; border:0; border-radius:14px; background:var(--accent); color:#fff; font-size:13px; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.3); }
 /* a new slot's rows rise in one by one instead of all popping at once */
+/* the waterfall sits above the lists (z-index on .wf-wrap), so a row that still slips out never covers it */
 /* "backwards", not "both": once in, a row keeps no animated style, so WebKit drops its layer instead of keeping one per row */
 .pane .row { animation:rowin .32s ease-out backwards; }
-@keyframes rowin { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+/* a fade only: a moving row gets a layer of its own, and on some graphics cards WebKit paints those over the waterfall */
+@keyframes rowin { from { opacity:0; } to { opacity:1; } }
 @media (prefers-reduced-motion: reduce) { .pane .row { animation:none; } }

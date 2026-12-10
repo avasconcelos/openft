@@ -5,13 +5,13 @@ import { signalHz } from "./waterfall-math";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
 import { countryName } from "./country";
 import { parse } from "./message";
-import { addSlot, LIST_MAX, RX_WINDOW_HZ, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
+import { addSlot, LIST_MAX, sentAtRx, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
 import { Health } from "./Health";
 import type { Status } from "./health-state";
 import { Menu, type Item } from "./Menu";
-import { advance, callCq, isEvenSlot, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
+import { advance, callCq, isEvenSlot, locks, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
 import { UpdateBar, useUpdates } from "./Update";
 import { menuItem } from "./update-state";
@@ -113,7 +113,6 @@ export function App() {
   const [mineSince, setMineSince] = useState(0);
   // the frequency pane keeps its own slots (only what was heard near the Rx
   // frequency), so the band list's limit does not cut a contact short
-  const [mineSlots, setMineSlots] = useState<Slot[]>([]);
   const [radioBand, setRadioBand] = useState(() => stored("band", "40m"));
   const [mode, setMode] = useState<FtMode>(() => (stored("mode", "FT8") === "FT4" ? "FT4" : "FT8"));
   const listMaxRef = useRef(prefs.listMax);
@@ -169,7 +168,6 @@ export function App() {
     api.txHalt().catch(() => {});
     setQso(null);
     setHistory([]);
-    setMineSlots([]);
     setMode(m);
     if (active) api.startListening(active.input, m).catch((err) => setLost(humanError(err)));
     const b = onBand || radioBand;
@@ -329,9 +327,6 @@ export function App() {
         else {
           const heard = withoutOwnTx(e, txSlots.current);
           setHistory((h) => addSlot(h, heard, listMaxRef.current));
-          const me = settingsRef.current?.callsign.toUpperCase() ?? "";
-          const near = heard.decodes.filter((d) => Math.abs(d.freq - rxRef.current) <= RX_WINDOW_HZ || (!!me && d.message.toUpperCase().split(" ").includes(me)));
-          if (near.length) setMineSlots((m) => [...m, { ...heard, decodes: near }].slice(-16));
           // how late decodes reach the screen, and what the waterfall costs, for the log
           requestAnimationFrame(() => {
             const shown = Date.now();
@@ -407,15 +402,17 @@ export function App() {
     return w && { state: w.state, tip: workedTip(w, r.country ? countryName(r.country, r.flag) : "") };
   }, [logIndex, onBand, mode, prefs.worked]);
   const band = useMemo(() => visible(history, filter, myCall, 0, (r) => workedOf(r)?.state === "country"), [history, filter, myCall, workedOf]);
-  const mine = useMemo(() => withSent(visible(mineSlots, "rx", myCall, rxHz), txLog, myCall).filter((s) => s.startMs >= mineSince).slice(-16), [mineSlots, myCall, rxHz, txLog, mineSince]);
-  // a new Rx frequency starts the pane fresh, as in MSHV and WSJT-X
-  // (from the start of the slot in progress: its decodes come after the click)
+  // what was heard at the Rx frequency, from the band history: a new frequency shows at once what went on there
+  // only that frequency: what we sent goes along when it was sent there or to a station heard there
+  const mine = useMemo(() => {
+    const heard = visible(history, "rx", myCall, rxHz);
+    return withSent(heard, sentAtRx(txLog, heard, rxHz), myCall).filter((s) => s.startMs >= mineSince);
+  }, [history, myCall, rxHz, txLog, mineSince]);
+  // Clear hides what is there now (from the start of the slot in progress: its decodes come after the click)
   const freshMine = useCallback(() => {
     const slot = slotMsOf(modeRef.current);
     setMineSince(Math.floor(Date.now() / slot) * slot);
-    setMineSlots([]);
   }, []);
-  useEffect(freshMine, [rxHz, freshMine]);
   const markers = useMemo(() => (history.length ? visible(history.slice(-1), "all", myCall)[0]?.rows.filter((r) => r.info.call) ?? [] : []), [history, myCall]);
 
   const me = useMemo(() => ({ call: myCall, grid: settings?.grid ?? "" }), [myCall, settings?.grid]);
@@ -459,17 +456,40 @@ export function App() {
       setQso(null);
     });
   };
+  const locked = locks(qso, !!onAir || tuneUntil !== null);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  // a click that the lock turned down says why, for a few seconds, where the contact steps are
+  const [nudged, setNudged] = useState(false);
+  useEffect(() => {
+    if (!nudged) return;
+    const id = setTimeout(() => setNudged(false), 4000);
+    return () => clearTimeout(id);
+  }, [nudged]);
+  useEffect(() => { if (!locked) setNudged(false); }, [locked]);
+  const turnedDown = () => {
+    if (locked) {
+      setNudged(true);
+      api.logUi("screen click turned down: a contact is running");
+    }
+    return locked;
+  };
   const callCqNow = () => {
     const len = slotMsOf(mode);
     const nextSlot = (Math.floor(Date.now() / len) + 1) * len;
+    // whoever answers a CQ does it on our frequency: listen there
+    setRxHz(txHz);
+    setSelected(null);
     startTx(callCq(txHz, isEvenSlot(nextSlot, mode)));
   };
   const reply = (r: Row) => {
+    if (turnedDown()) return;
     const q = replyTo(r, me, mode);
     if (!q || q.done) return;
     setSelected(r.info.call); // a double click toggled it off and on; keep it on
     const freq = holdTx ? txHz : Math.round(r.freq);
     if (!holdTx) setTxHz(freq);
+    setRxHz(Math.round(r.freq)); // listen to it, wherever we send
     startTx({ ...q, freq });
   };
   stopRef.current = () => stopTx();
@@ -482,6 +502,7 @@ export function App() {
   const shareRef = useRef<(r: api.ShareRequest) => void>(() => {});
   shareRef.current = (r) => {
     if (r.kind === "halt") return stopTx();
+    if (locked) return api.logUi(`share: answer ${r.message} ignored, a contact is running`);
     const now = Date.now();
     let slotMs = now - (now % 86_400_000) + r.timeMs;
     if (slotMs > now + 60_000) slotMs -= 86_400_000; // heard before midnight
@@ -500,6 +521,7 @@ export function App() {
 
   /** Moves a line on the waterfall. Only the TX line sends: it moves on its own, or when a contact starts. */
   const pick = (freq: number, which: "rx" | "tx" | "both") => {
+    if (turnedDown()) return;
     if (which !== "tx") {
       setRxHz(freq);
       // whoever is heard there becomes the station picked; nobody there lets the old one go
@@ -518,6 +540,7 @@ export function App() {
     return null;
   }, [selected, history, myCall]);
   const choose = (r: Row) => {
+    if (turnedDown()) return;
     // clicking the selected station again lets it go
     if (r.info.call && r.info.call === selected) return setSelected(null);
     setSelected(r.info.call);
@@ -525,7 +548,7 @@ export function App() {
   };
   // Esc lets the selection go too
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && setSelected(null);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !lockedRef.current && setSelected(null);
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
@@ -626,10 +649,10 @@ export function App() {
         </div>
       )}
 
-      <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} bw={signalHz(mode)} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} onPick={pick} onMarker={(call, freq) => { pick(freq, "rx"); setSelected(call); }} />
+      <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} bw={signalHz(mode)} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} locked={locked} onPick={pick} onMarker={(call, freq) => { if (turnedDown()) return; pick(freq, "rx"); setSelected(call); }} />
 
-      <main className={advanced ? "advanced" : ""}>
-        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={setRxHz} volume={inVol} onVolume={setInVol} volFailed={volFailed} />
+      <main className={[advanced && "advanced", locked && "locked"].filter(Boolean).join(" ")}>
+        <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => !turnedDown() && setRxHz(hz)} volume={inVol} onVolume={setInVol} volFailed={volFailed} />
         <section className="pane">
           <header>
             <h2>{t("pane.band")}</h2>
@@ -645,7 +668,7 @@ export function App() {
               <b className="mono">{chosen.info.call}</b>
               <span className="mono">{chosen.snr > 0 ? "+" : ""}{chosen.snr} dB · {Math.round(chosen.freq)} Hz · {localHm(chosen.slotMs)}</span>
               {chosen.country && <span className="where">{countryName(chosen.country, chosen.flag)}</span>}
-              <button type="button" className="ghost" aria-label={t("set.close")} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setSelected(null); }}>✕</button>
+              <button type="button" className="ghost" aria-label={t("set.close")} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (!turnedDown()) setSelected(null); }}>✕</button>
             </div>
           )}
         </section>
@@ -657,7 +680,7 @@ export function App() {
           <DecodeList slots={mine} worked={workedOf} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
           <Contacts list={(contacts ?? []).filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
         </section>
-        <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={setTxHz} power={power} onPower={(v) => {
+        <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={(hz) => !turnedDown() && setTxHz(hz)} power={power} onPower={(v) => {
           setPower(v);
           keepLevel({ txLevel: v });
           api.txGain(v / 100).catch((err) => setTxError(t("tx.gainFailed", { err: humanError(err) })));
@@ -670,7 +693,7 @@ export function App() {
           tuneLeft={tuneUntil !== null ? Math.max(0, Math.ceil((tuneUntil - clockNow) / 1000)) : null} />
       )}
       <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone}
-        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} />
+        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} nudge={nudged} />
 
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
