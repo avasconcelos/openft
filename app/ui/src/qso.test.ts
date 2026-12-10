@@ -118,3 +118,13 @@ describe("not waiting for 73", () => {
     expect(sent(q, "K1ABC PY4KS RR73", false).done).toBe(true);
   });
 });
+
+import { locks } from "./qso";
+describe("locks", () => {
+  it("while a contact or CQ runs, or anything is on the air, frequencies and stations stay put", () => {
+    expect(locks(null, false)).toBe(false);
+    expect(locks(callCq(1500, true), false)).toBe(true);
+    expect(locks({ ...callCq(1500, true), done: true }, false)).toBe(false);
+    expect(locks(null, true)).toBe(true);
+  });
+});

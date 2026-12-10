@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSlot, capRows, MAX_SLOTS, visible, withoutOwnTx, withSent, type Slot } from "./history";
+import { addSlot, capRows, MAX_SLOTS, visible, withoutOwnTx, sentAtRx, withSent, type Slot } from "./history";
 
 const slot = (label: string, msgs: [string, number][]): Slot => ({
   label,
@@ -22,9 +22,9 @@ describe("history", () => {
     expect(visible(h, "new", "PY4KS", 0, (r) => r.info.call === "K1ABC").flatMap((s) => s.rows.map((r) => r.info.call))).toEqual(["K1ABC"]);
     expect(visible(h, "new", "PY4KS")).toEqual([]);
   });
-  it("near the Rx frequency or to me", () => {
+  it("near the Rx frequency only, even a call to me elsewhere", () => {
     const h = [slot("1", [["CQ K1ABC FN42", 900], ["PY4KS W1SD FN42", 2400], ["W1SD PS8RV GI84", 1530]])];
-    expect(visible(h, "rx", "PY4KS", 1500).flatMap((s) => s.rows.map((r) => r.info.call))).toEqual(["W1SD", "PS8RV"]);
+    expect(visible(h, "rx", "PY4KS", 1500).flatMap((s) => s.rows.map((r) => r.info.call))).toEqual(["PS8RV"]);
   });
 });
 
@@ -36,9 +36,22 @@ describe("own transmissions", () => {
   });
 });
 
+describe("sentAtRx", () => {
+  const sent = [
+    { slotMs: 0, message: "CQ PY4KS GH80", freq: 1100 },
+    { slotMs: 30_000, message: "NP3DM PY4KS R-10", freq: 1225 },
+    { slotMs: 60_000, message: "W0LV PY4KS GH80", freq: 2000 },
+  ];
+  it("keeps what we sent on the Rx frequency, or to a station heard there", () => {
+    const heard = visible([slot("1", [["PY2TCA W0LV DM16", 1494]])], "rx", "PY4KS", 1494);
+    expect(sentAtRx(sent, heard, 1494).map((s) => s.message)).toEqual(["W0LV PY4KS GH80"]);
+    expect(sentAtRx(sent, [], 1100).map((s) => s.message)).toEqual(["CQ PY4KS GH80"]);
+  });
+});
+
 describe("withSent", () => {
   it("interleaves our transmissions with what we heard, by time", () => {
-    const heard = visible([{ label: "000015", startMs: 15_000, decodes: [{ snr: -4, dt: 0.2, freq: 1834, message: "PY4KS PT7PT HI03" }] }], "rx", "PY4KS", 1500);
+    const heard = visible([{ label: "000015", startMs: 15_000, decodes: [{ snr: -4, dt: 0.2, freq: 1834, message: "PY4KS PT7PT HI03" }] }], "all", "PY4KS");
     const all = withSent(heard, [{ slotMs: 0, message: "CQ PY4KS GH80", freq: 1500 }, { slotMs: 30_000, message: "PT7PT PY4KS -04", freq: 1500 }], "PY4KS");
     expect(all.map((s) => s.label)).toEqual(["000000", "000015", "000030"]);
     expect(all[0].rows[0]).toMatchObject({ tx: true, message: "CQ PY4KS GH80", info: { kind: "cq", call: "PY4KS" } });

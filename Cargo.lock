@@ -2661,7 +2661,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openft-app"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "openft-audio",
  "openft-clock",
@@ -2683,7 +2683,7 @@ dependencies = [
 
 [[package]]
 name = "openft-audio"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "cpal",
  "hound",
@@ -2693,7 +2693,7 @@ dependencies = [
 
 [[package]]
 name = "openft-cli"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "clap",
  "ctrlc",
@@ -2706,11 +2706,11 @@ dependencies = [
 
 [[package]]
 name = "openft-clock"
-version = "0.1.8"
+version = "0.1.9"
 
 [[package]]
 name = "openft-core"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "hound",
  "realfft",
@@ -2720,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "openft-decoder-ft8lib"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "cc",
  "openft-core",
@@ -2728,11 +2728,11 @@ dependencies = [
 
 [[package]]
 name = "openft-pskreporter"
-version = "0.1.8"
+version = "0.1.9"
 
 [[package]]
 name = "openft-rig"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "openft-core",
  "serialport",
@@ -2741,7 +2741,7 @@ dependencies = [
 
 [[package]]
 name = "openft-wsjtx"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "thiserror 2.0.21",
 ]

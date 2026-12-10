@@ -55,6 +55,10 @@ export const formatReport = (snr: number) => {
 
 export const isEvenSlot = (slotMs: number, mode: FtMode = "FT8") => Math.floor(slotMs / slotMsOf(mode)) % 2 === 0;
 
+/** While a contact or a CQ runs, or anything is on the air (TUNE too), RX, TX and the station picked stay put:
+ * the transmission keeps its frequency, so moving a line would show something that is not happening. */
+export const locks = (q: Qso | null, onAir: boolean) => (!!q && !q.done) || onAir;
+
 export function callCq(freq: number, even: boolean): Qso {
   return { step: "cq", dx: null, report: "", even, freq, done: false };
 }

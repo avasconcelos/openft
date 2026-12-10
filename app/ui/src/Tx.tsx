@@ -14,10 +14,12 @@ interface BarProps {
   canCq: boolean;
   onCq: () => void;
   onStop: () => void;
+  /** A click was turned down while a contact runs: say how to change station or frequency. */
+  nudge: boolean;
 }
 
 /** Footer: what the station is doing, the contact steps, and Call/Stop. */
-export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop }: BarProps) {
+export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, nudge }: BarProps) {
   const active = !!qso && !qso.done;
   const state = active
     ? qso.dx ? t("qso.with", { dx: qso.dx }) : t("qso.cq")
@@ -35,14 +37,16 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
                 <li key={step} className={`step${i < now ? " done" : i === now ? " now" : ""}`}>{t(`step.${step}`)}</li>,
               ])}
             </ol>
-            {qso.step === "wait73" ? (
+            {nudge ? (
+              <div className="nextmsg locked"><small>{t("qso.locked")}</small></div>
+            ) : qso.step === "wait73" ? (
               <div className="nextmsg"><small>{t("qso.wait73", { dx: qso.dx ?? "" })}</small></div>
             ) : (
               <div className="nextmsg"><small>{t("qso.next")}</small> <span className="mono">{next}</span></div>
             )}
           </>
         ) : (
-          <div className="nextmsg"><small>{warning ?? t("qso.hint")}</small></div>
+          <div className={`nextmsg${nudge ? " locked" : ""}`}><small>{nudge ? t("qso.locked") : warning ?? t("qso.hint")}</small></div>
         )}
       </div>
       <div className="acts">
