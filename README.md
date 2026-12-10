@@ -33,7 +33,7 @@ A modern, easy FT8/FT4 client for amateur radio. openft aims to make weak-signal
 - **Works with other programs:** openft speaks the WSJT-X UDP protocol to GridTracker, CQRLOG, JTAlert and loggers, each on its own port, so they no longer fight over 2237.
 - **PSK Reporter:** openft reports the stations you hear, so you can see where the band is open.
 - **om-logger:** optionally, openft sends your contacts and live decodes to your [om-logger](https://omlogger.qsl.br/), and can take its address and key over from om-ingestion. Contacts that cannot go out wait on disk until the connection is back.
-- **Interface:** in Portuguese, English and Spanish, with several themes. Times on screen are local; the log and everything sent stay in UTC.
+- **Interface:** in Portuguese, English and Spanish, with 31 themes, dark and light. Times on screen are local; the log and everything sent stay in UTC.
 
 ## Installing
 

@@ -7,7 +7,7 @@ import { Wizard } from "./Wizard";
 import { copyText, ReportBox } from "./Report";
 import { LANGS, t, type Key, type Lang } from "./i18n";
 import type { CqPolicy } from "./qso";
-import { Menu, Select } from "./Menu";
+import { Menu, Select, type Opt } from "./Menu";
 import { NO_RIG, RigFields } from "./Rig";
 import { PALETTES } from "./waterfall-math";
 import { hideTip, showText } from "./Tip";
@@ -35,11 +35,21 @@ export interface Prefs {
 export type Tab = "station" | "radios" | "operation" | "programs" | "look";
 const TABS: [Tab, Key][] = [["station", "set.tab.station"], ["radios", "set.tab.radios"], ["operation", "set.tab.operation"], ["programs", "set.tab.programs"], ["look", "set.tab.look"]];
 
-export const THEMES: [string, string][] = [
+const DARK_THEMES: Opt[] = [
   ["darcula", "Darcula"], ["onedark", "One Dark (Atom)"], ["dracula", "Dracula"], ["monokai", "Monokai"],
   ["nord", "Nord"], ["gruvbox", "Gruvbox"], ["tokyonight", "Tokyo Night"], ["catppuccin", "Catppuccin Mocha"],
-  ["solarized", "Solarized Dark"], ["solarlight", "Solarized Light"], ["github", "GitHub Light"],
+  ["solarized", "Solarized Dark"], ["nightowl", "Night Owl"], ["material", "Material Ocean"], ["palenight", "Palenight"],
+  ["ayudark", "Ayu Dark"], ["ayumirage", "Ayu Mirage"], ["cobalt2", "Cobalt2"], ["shadesofpurple", "Shades of Purple"],
+  ["synthwave", "SynthWave '84"], ["andromeda", "Andromeda"], ["rosepine", "Rosé Pine"], ["everforest", "Everforest Dark"],
+  ["kanagawa", "Kanagawa"], ["horizon", "Horizon"], ["moonlight", "Moonlight"], ["githubdark", "GitHub Dark"],
+  ["monokaipro", "Monokai Pro"],
 ];
+const LIGHT_THEMES: Opt[] = [
+  ["solarlight", "Solarized Light"], ["github", "GitHub Light"], ["onelight", "One Light (Atom)"], ["latte", "Catppuccin Latte"],
+  ["ayulight", "Ayu Light"], ["rosepinedawn", "Rosé Pine Dawn"],
+];
+/** The themes, dark ones first, each kind under its heading. */
+const themeOptions = (): Opt[] => [{ group: t("set.theme.dark") }, ...DARK_THEMES, { group: t("set.theme.light") }, ...LIGHT_THEMES];
 
 /** Programs offered when adding one, with the port they usually listen on. */
 const PROGRAMS: [name: string, port: number][] = [["GridTracker", 2237], ["CQRLOG", 2238], ["JTAlert", 2239], ["", 2240]];
@@ -368,7 +378,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                   options={(Object.keys(LANGS) as Lang[]).map((l) => [l, LANGS[l]["lang.name"]])} />
               </div>
               <div className="field">{t("set.theme")}
-                <Select wide label={t("set.theme")} value={prefs.theme} onChange={(theme) => setPrefs({ ...prefs, theme })} options={THEMES} />
+                <Select wide label={t("set.theme")} value={prefs.theme} onChange={(theme) => setPrefs({ ...prefs, theme })} options={themeOptions()} />
               </div>
               <div className="field">{t("set.colors")}
                 <Select wide label={t("set.colors")} value={prefs.colors} onChange={(colors) => setPrefs({ ...prefs, colors })}
