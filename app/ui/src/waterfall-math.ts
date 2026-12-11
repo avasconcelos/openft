@@ -71,8 +71,17 @@ export function blur(v: ArrayLike<number>): Float32Array {
 
 /** The middle value: the noise floor of a line. */
 export function median(v: ArrayLike<number>): number {
-  const s = Array.from(v).sort((a, b) => a - b);
+  // a typed array sorts by number natively, with no comparator to call
+  const s = Float64Array.from(v).sort();
   return s[Math.floor(s.length / 2)] ?? 0;
+}
+
+/** The palette as one 32-bit RGBA word per colour, to write a pixel in one go. */
+export function packed(pal: [number, number, number][]): Uint32Array {
+  const out = new Uint32Array(pal.length);
+  const bytes = new Uint8Array(out.buffer);
+  pal.forEach(([r, g, b], i) => bytes.set([r, g, b, 255], i * 4));
+  return out;
 }
 
 type Rgb = [number, number, number];

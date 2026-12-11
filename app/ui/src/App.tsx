@@ -1,22 +1,22 @@
 import { TxPanel } from "./TxPanel";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { signalHz } from "./waterfall-math";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
 import { countryName } from "./country";
 import { parse } from "./message";
 import { addSlot, LIST_MAX, sentAtRx, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
-import { setLang, systemLang, t, type Key, type Lang } from "./i18n";
+import { locale, setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
 import { Health } from "./Health";
-import type { Status } from "./health-state";
+import { clockOffset, type Status } from "./health-state";
 import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, locks, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
 import { UpdateBar, useUpdates } from "./Update";
 import { startBlink } from "./blink";
 import { menuItem } from "./update-state";
-import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText, omlogText, NO_OMLOG } from "./Settings";
+import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText, pskValue, omlogText, NO_OMLOG } from "./Settings";
 import { HzField, OutputDrawer, TxBar } from "./Tx";
 import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
@@ -341,7 +341,8 @@ export function App() {
       api.onShare((r) => shareRef.current(r)),
       api.onPsk(setPsk),
       api.onOmlog(setOmlog),
-      api.onRig((e) => (e.kind === "meters" ? setMeters(e) : setRadio(e))),
+      // the radio is read every second; an unchanged reading leaves the screen alone
+      api.onRig((e) => (e.kind === "meters" ? setMeters(e) : setRadio((old) => (JSON.stringify(old) === JSON.stringify(e) ? old : e)))),
       api.onTx((e) => {
         if (e.kind === "tune") {
           setTuneUntil(e.untilMs);
@@ -378,6 +379,7 @@ export function App() {
     openApp();
     return () => unlisten.forEach((p) => p.then((f) => f()));
   }, [openApp]);
+
   useEffect(() => {
     if (boot.phase === "ready") api.appReady(boot.slow.join(","));
     if (boot.phase === "ready" || boot.phase === "failed" || held) return;
@@ -477,6 +479,9 @@ export function App() {
     }
     return locked;
   };
+  const turnedDownRef = useRef(turnedDown);
+  turnedDownRef.current = turnedDown;
+
   const callCqNow = () => {
     const len = slotMsOf(mode);
     const nextSlot = (Math.floor(Date.now() / len) + 1) * len;
@@ -549,6 +554,22 @@ export function App() {
     setSelected(r.info.call);
     setRxHz(Math.round(r.freq)); // listen to it; TX moves only when the contact starts
   };
+  // the lists get the same two functions on every render, so they redraw only when
+  // their rows or the selection change, not each time a meter or the level moves
+  const chooseRef = useRef(choose);
+  chooseRef.current = choose;
+  const replyRef = useRef(reply);
+  replyRef.current = reply;
+  const onPick = useCallback((r: Row) => chooseRef.current(r), []);
+  const onReply = useCallback((r: Row) => replyRef.current(r), []);
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  const onWfPick = useCallback((freq: number, which: "rx" | "tx" | "both") => pickRef.current(freq, which), []);
+  const onWfMarker = useCallback((call: string, freq: number) => {
+    if (turnedDownRef.current()) return;
+    pickRef.current(freq, "rx");
+    setSelected(call);
+  }, []);
   // Esc lets the selection go too
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !lockedRef.current && setSelected(null);
@@ -580,6 +601,11 @@ export function App() {
   const levelOff = avgLevel === null ? null : avgLevel < LEVEL_LOW ? "audio.low" : avgLevel > LEVEL_HIGH ? "audio.high" : null;
   const audioText = lost ? t("audio.lost") : level === null ? t("audio.waiting")
     : levelOff ? t(levelOff, { db: Math.round(avgLevel!), lo: LEVEL_LOW, hi: LEVEL_HIGH }) : t("audio.ok");
+  // the short values of the status list
+  const clockValue = !clock ? t("hl.clock.checking") : clock.ok === null || clock.offsetS == null ? t("hl.clock.none")
+    : clock.ok ? t("hl.clock.ok", { s: clockOffset(clock.offsetS, locale()) }) : clockOffset(clock.offsetS, locale());
+  const audioValue = t(lost ? "hl.audio.lost" : level === null ? "hl.audio.wait" : levelOff === "audio.low" ? "hl.audio.low" : levelOff ? "hl.audio.high" : "hl.audio.ok");
+  const radioValue = radio?.kind === "lost" ? t("hl.radio.lost") : tuned ? tuned.mode : radio ? t("hl.radio.noRead") : t("hl.radio.wait");
   const radioText = radio?.kind === "lost" ? knownError(radio.reason) ?? t("radio.lostWhy", { why: radio.reason }) : tuned ? t("radio.mode", { mode: tuned.mode }) : t("radio.noCat");
   const firstRun = !!settings && (!settings.callsign || !usable(settings));
 
@@ -615,14 +641,14 @@ export function App() {
           upd.state.kind === "found" ? [t("upd.menuInstall", { v: upd.state.version }), () => (onAir || qso ? upd.setLater(false) : upd.install())]
             : [t(menuItem(upd.state).key, { cur: upd.current }), () => upd.look(true)]]} />
         <Health items={[
-          { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", text: clockText },
-          { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", text: audioText },
+          { id: "clock", state: !clock ? "wait" : clock.ok === false ? "bad" : clock.ok === null ? "warn" : "ok", label: t("hl.clock"), value: clockValue, text: clockText },
+          { id: "audio", state: lost ? "bad" : level === null ? "wait" : levelOff ? "warn" : "ok", label: t("hl.audio"), value: audioValue, text: audioText },
           ...(active?.rig.model ? [waiting
-            ? { id: "radio", state: "warn", text: t("health.waiting", { r: radioName(active, settings.radios.indexOf(active)) }) } as Status
-            : { id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", text: radioText } as Status] : []),
-          ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", text: pskText(psk, settings!) } as Status] : []),
-          ...(om ? [{ id: "om", state: om.state, text: om.text } as Status] : []),
-          ...(upd.state.kind === "found" ? [{ id: "update", state: "warn", text: t("upd.health", { v: upd.state.version }) } as Status] : []),
+            ? { id: "radio", state: "warn", label: t("hl.radio"), value: t("hl.radio.waiting"), text: t("health.waiting", { r: radioName(active, settings.radios.indexOf(active)) }) } as Status
+            : { id: "radio", state: radio?.kind === "lost" ? "bad" : tuned ? "ok" : "wait", label: t("hl.radio"), value: radioValue, text: radioText } as Status] : []),
+          ...(pskOn ? [{ id: "psk", state: psk ? "ok" : "wait", label: t("hl.psk"), value: pskValue(psk, settings!), text: pskText(psk, settings!) } as Status] : []),
+          ...(om ? [{ id: "om", state: om.state, label: t("hl.om"), value: om.value, text: om.text } as Status] : []),
+          ...(upd.state.kind === "found" ? [{ id: "update", state: "warn", label: t("hl.update"), value: t("hl.update.v", { v: upd.state.version }), text: t("upd.health", { v: upd.state.version }) } as Status] : []),
         ]} />
         </div>
         <div className={`radio${radio?.kind === "lost" ? " bad" : ""}`} title={radioText}>
@@ -652,7 +678,7 @@ export function App() {
         </div>
       )}
 
-      <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} bw={signalHz(mode)} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} locked={locked} onPick={pick} onMarker={(call, freq) => { if (turnedDown()) return; pick(freq, "rx"); setSelected(call); }} />
+      <Waterfall advanced={advanced} slotS={slotMsOf(mode) / 1000} bw={signalHz(mode)} subscribe={subscribe} theme={theme} colors={colors} rxHz={rxHz} txHz={txHz} markers={markers} worked={workedOf} locked={locked} onPick={onWfPick} onMarker={onWfMarker} />
 
       <main className={[advanced && "advanced", locked && "locked"].filter(Boolean).join(" ")}>
         <InputDrawer open={drawer} onToggle={() => setDrawer(!drawer)} level={lost ? null : level} avg={lost || !levels.length ? null : levels.reduce((a, b) => a + b, 0) / levels.length} rxHz={rxHz} onRxHz={(hz) => !turnedDown() && setRxHz(hz)} volume={inVol} onVolume={setInVol} volFailed={volFailed} />
@@ -664,7 +690,7 @@ export function App() {
             </div>
             <button className="ghost" onClick={() => setHistory([])}>{t("pane.clear")}</button>
           </header>
-          <DecodeList slots={band} worked={workedOf} selected={selected} onPick={choose} onReply={reply} empty={history.length ? t("empty.filter") : t("empty.band")} />
+          <DecodeList slots={band} worked={workedOf} selected={selected} onPick={onPick} onReply={onReply} empty={history.length ? t("empty.filter") : t("empty.band")} />
           {chosen && (
             <div className="chosen" title={t("chip.hint")} onClick={() => clicks.click(chosen.info.call!, () => {})} onDoubleClick={() => clicks.double(chosen.info.call!, () => reply(chosen))}>
               {chosen.flag ? <span className={`flag fi fi-${chosen.flag}`} /> : <span />}
@@ -680,7 +706,7 @@ export function App() {
             <h2>{t("pane.mine")}</h2><span className="raw mono">{rxHz} Hz</span>
             <button className="ghost" onClick={freshMine}>{t("pane.clear")}</button>
           </header>
-          <DecodeList slots={mine} worked={workedOf} selected={selected} onPick={choose} onReply={reply} empty={t("empty.mine")} />
+          <DecodeList slots={mine} worked={workedOf} selected={selected} onPick={onPick} onReply={onReply} empty={t("empty.mine")} />
           <Contacts list={(contacts ?? []).filter((c) => isToday(c.startMs))} open={contactsOpen} onToggle={() => setContactsOpen(!contactsOpen)} onLog={() => setLogOpen(true)} />
         </section>
         <OutputDrawer open={outOpen} onToggle={() => setOutOpen(!outOpen)} txHz={txHz} onTxHz={(hz) => !turnedDown() && setTxHz(hz)} power={power} onPower={(v) => {
@@ -731,7 +757,7 @@ type Worked = { state: WorkedState; tip: string };
 const ROW_STAGGER_MS = 45;
 const ROW_STAGGER_MAX = 20;
 
-function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots: ReturnType<typeof visible>; worked: (r: Row) => Worked | null; selected: string | null; onPick: (r: Row) => void; onReply: (r: Row) => void; empty: string }) {
+const DecodeList = memo(function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots: ReturnType<typeof visible>; worked: (r: Row) => Worked | null; selected: string | null; onPick: (r: Row) => void; onReply: (r: Row) => void; empty: string }) {
   const box = useRef<HTMLDivElement>(null);
   // the list follows new messages, except while the person reads further up (for a while)
   const [readSince, setReadSince] = useState<number | null>(null);
@@ -785,7 +811,7 @@ function DecodeList({ slots, worked, selected, onPick, onReply, empty }: { slots
       {unseen && readSince !== null && <button type="button" className="tonew" onClick={toEnd}>↓ {t("list.new")}</button>}
     </div>
   );
-}
+});
 
 /** Today's last contacts, under "Your frequency". */
 function Contacts({ list, open, onToggle, onLog }: { list: api.Contact[]; open: boolean; onToggle: () => void; onLog: () => void }) {

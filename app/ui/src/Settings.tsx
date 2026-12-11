@@ -66,16 +66,22 @@ export function pskText(psk: api.PskStatus | null, s: Pick<api.Settings, "callsi
   return t("set.psk.sent", { n: psk.sent, min: Math.max(0, Math.round((Date.now() - psk.lastMs) / 60000)) });
 }
 
+/** The PSK Reporter value for the status list: how many stations went out. */
+export function pskValue(psk: api.PskStatus | null, s: Pick<api.Settings, "callsign" | "grid">): string {
+  if (!s.callsign.trim() || s.grid.trim().length < 4) return t("hl.psk.need");
+  return psk ? t("hl.psk.sent", { n: psk.sent }) : t("hl.psk.wait");
+}
+
 export const NO_OMLOG: api.OmlogSettings = { enabled: false, url: "", key: "" };
 
-/** The om-logger line, and how its light shows. */
-export function omlogText(st: api.OmlogStatus | null, cfg: api.OmlogSettings): { text: string; state: "ok" | "wait" | "warn" | "bad" } {
-  if (!cfg.url.trim() || !cfg.key.trim()) return { text: t("set.om.need"), state: "warn" };
-  if (st?.problem === "keyRefused" || st?.problem === "badAddress") return { text: t(`set.om.${st.problem}`), state: "bad" };
-  if (st?.problem) return { text: t(`set.om.${st.problem}`, { detail: st.detail }), state: "warn" };
-  if (!st?.online) return { text: t("set.om.connecting"), state: "wait" };
+/** The om-logger line, its short value for the status list, and how its light shows. */
+export function omlogText(st: api.OmlogStatus | null, cfg: api.OmlogSettings): { text: string; value: string; state: "ok" | "wait" | "warn" | "bad" } {
+  if (!cfg.url.trim() || !cfg.key.trim()) return { text: t("set.om.need"), value: t("hl.om.need"), state: "warn" };
+  if (st?.problem === "keyRefused" || st?.problem === "badAddress") return { text: t(`set.om.${st.problem}`), value: t("hl.om.problem"), state: "bad" };
+  if (st?.problem) return { text: t(`set.om.${st.problem}`, { detail: st.detail }), value: t("hl.om.problem"), state: "warn" };
+  if (!st?.online) return { text: t("set.om.connecting"), value: t("hl.om.wait"), state: "wait" };
   const text = t("set.om.online", { n: st.sent }) + (st.pending ? " " + t("set.om.pending", { n: st.pending }) : "");
-  return { text, state: "ok" };
+  return { text, value: t("hl.om.sent", { n: st.sent }), state: "ok" };
 }
 
 interface Props {

@@ -102,3 +102,20 @@ describe("signal width", () => {
     expect(startAt(2990, 50, [200, 3000])).toBe(2950);
   });
 });
+
+import { median, packed } from "./waterfall-math";
+
+describe("packed colours", () => {
+  it("packs each colour as one RGBA pixel, red in the lowest byte", () => {
+    const p = packed([[1, 2, 3], [255, 0, 128]]);
+    expect([...new Uint8Array(p.buffer)]).toEqual([1, 2, 3, 255, 255, 0, 128, 255]);
+  });
+});
+
+describe("median", () => {
+  it("is the middle value, whatever the order", () => {
+    expect(median([5, 1, 4, 2, 3])).toBe(3);
+    expect(median(new Float32Array([-1, -3, -2, -4]))).toBe(-2);
+    expect(median([])).toBe(0);
+  });
+});
