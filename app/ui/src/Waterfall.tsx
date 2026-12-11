@@ -1,9 +1,9 @@
 import { t } from "./i18n";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Row } from "./history";
 import { hideTip, showText } from "./Tip";
 import type { WorkedState } from "./worked";
-import { blur, freqAt, level, lineTags, median, palette, PALETTES, resample, smooth, SPANS, startAt, xOf, type LineTag, type Span } from "./waterfall-math";
+import { blur, freqAt, level, lineTags, median, packed, palette, PALETTES, resample, smooth, SPANS, startAt, xOf, type LineTag, type Span } from "./waterfall-math";
 
 /** Fine tuning of the picture, kept between runs (advanced mode). */
 interface Tune {
@@ -55,10 +55,10 @@ interface Props {
 /** One line drawn this often: lines arrive two at a time, 4 times a second (session.rs), and are drawn one by one so the picture moves smoothly. */
 const DRAW_EVERY_MS = 125;
 
-export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker, locked }: Props) {
+// memo: the level and the radio's readings change every second and do not touch the waterfall
+export const Waterfall = memo(function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker, locked }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(1000);
-  const [left, setLeft] = useState(slotS);
   const [tune, setTune] = useState(loadTune);
   const [tuning, setTuning] = useState(false);
   const tuneRef = useRef(tune);
@@ -80,6 +80,7 @@ export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz,
     const css = getComputedStyle(document.documentElement);
     const chosen = PALETTES.find((p) => p.id === colors)?.stops ?? [];
     const pal = palette(chosen.length ? chosen : ["--wf0", "--wf1", "--wf2"].map((v) => css.getPropertyValue(v).trim()));
+    const pal32 = packed(pal);
     const resize = () => {
       // draw at the screen's real resolution, not stretched CSS pixels
       const dpr = window.devicePixelRatio || 1;
@@ -102,14 +103,12 @@ export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz,
     const paint = (img: ImageData, lines: typeof history) => {
       const { contrast, brightness } = tuneRef.current;
       const w = img.width;
+      const px = new Uint32Array(img.data.buffer);
       let y = 0;
       for (const { v, floor: fl, rows } of lines) {
         for (let x = 0; x < w; x++) {
-          const c = pal[level(v[x], fl, contrast, brightness)];
-          for (let r = 0; r < rows && y + r < img.height; r++) {
-            const i = ((y + r) * w + x) * 4;
-            img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = 255;
-          }
+          const c = pal32[level(v[x], fl, contrast, brightness)];
+          for (let r = 0; r < rows && y + r < img.height; r++) px[(y + r) * w + x] = c;
         }
         y += rows;
         if (y >= img.height) break;
@@ -168,10 +167,6 @@ export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz,
     };
   }, [subscribe, theme, colors, tune.span]);
 
-  useEffect(() => {
-    const id = setInterval(() => setLeft(slotS - ((Date.now() / 1000) % slotS)), 250);
-    return () => clearInterval(id);
-  }, [slotS]);
 
   const freqAtX = (clientX: number) => {
     const r = canvas.current!.getBoundingClientRect();
@@ -222,13 +217,7 @@ export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz,
           {tuning && <TunePanel tune={tune} onChange={change} onClose={() => setTuning(false)} />}
         </div>
       )}
-      <div className="clock" title={t("wf.clock")}>
-        <svg viewBox="0 0 36 36">
-          <circle cx="18" cy="18" r="15" fill="none" stroke="var(--line)" strokeWidth="3" />
-          <circle cx="18" cy="18" r="15" fill="none" stroke="var(--accent)" strokeWidth="3" strokeDasharray="94.25" strokeDashoffset={(94.25 * (1 - left / slotS)).toFixed(2)} />
-        </svg>
-        <span className="t">{Math.ceil(left)}</span>
-      </div>
+      <SlotClock slotS={slotS} />
       <div className="wf-scale mono" style={{ position: "relative", height: 16 }}>
         {ticks(span).map((f) => (
           <span key={f} style={{ position: "absolute", left: xOf(f, width, span), transform: "translateX(-50%)" }}>
@@ -238,7 +227,7 @@ export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz,
       </div>
     </div>
   );
-}
+});
 
 /** Scale marks inside the span: every 500 Hz, or 250 Hz when zoomed in. */
 function ticks([f0, f1]: Span): number[] {
@@ -273,6 +262,24 @@ function TunePanel({ tune, onChange, onClose }: { tune: Tune; onChange: (p: Part
       <span>{t("wf.span")}</span>
       {seg(tune.span, SPANS.map((sp, i): [number, string] => [i, `${sp[0]}–${sp[1]}`]), (span) => onChange({ span }), t("wf.span"))}
       <button type="button" className="reset" onClick={() => onChange(TUNE)}>{t("wf.reset")}</button>
+    </div>
+  );
+}
+
+/** Time left in the slot. Its own component: ticking 4 times a second redraws only this. */
+function SlotClock({ slotS }: { slotS: number }) {
+  const [left, setLeft] = useState(slotS);
+  useEffect(() => {
+    const id = setInterval(() => setLeft(slotS - ((Date.now() / 1000) % slotS)), 250);
+    return () => clearInterval(id);
+  }, [slotS]);
+  return (
+    <div className="clock" title={t("wf.clock")}>
+      <svg viewBox="0 0 36 36">
+        <circle cx="18" cy="18" r="15" fill="none" stroke="var(--line)" strokeWidth="3" />
+        <circle cx="18" cy="18" r="15" fill="none" stroke="var(--accent)" strokeWidth="3" strokeDasharray="94.25" strokeDashoffset={(94.25 * (1 - left / slotS)).toFixed(2)} />
+      </svg>
+      <span className="t">{Math.ceil(left)}</span>
     </div>
   );
 }

@@ -24,6 +24,12 @@ const REPORT = /^R?[+-]\d+$/;
 
 export const isCall = (t: string | undefined) => !!t && (CALL.test(t) || /^<.+>$/.test(t));
 
+/**
+ * A special call (AM150H, a portable one) goes over the air as a hash, and the decoder
+ * shows it as <AM150H>: this is the call itself. An unknown hash (<...>) stays as shown.
+ */
+export const bare = (w: string): string => w.replace(/^<([^.>][^>]*)>$/, "$1");
+
 export function parse(message: string, myCall: string): Info {
   const t = message.trim().split(/\s+/);
   const me = myCall.trim().toUpperCase();
@@ -33,12 +39,12 @@ export function parse(message: string, myCall: string): Info {
   if (t[0] === "CQ") {
     const target = t.length >= 4 || (t.length === 3 && !grid && isCall(t[2])) ? t[1] : null;
     const call = (target ? t[2] : t[1]) ?? null;
-    return { kind: "cq", call, to: target, grid };
+    return { kind: "cq", call: call && bare(call), to: target, grid };
   }
   if (!isCall(t[0]) || !isCall(t[1])) {
     return { kind: "other", call: null, to: null, grid: null };
   }
-  const [to, from] = t;
+  const [to, from] = [bare(t[0]), bare(t[1])];
   const extra = t[2] ?? "";
   if (me && to === me) return { kind: "me", call: from, to, grid };
   if (extra === "RR73" || extra === "RRR" || extra === "73") return { kind: "bye", call: from, to, grid: null };

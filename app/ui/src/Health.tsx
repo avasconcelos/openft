@@ -34,7 +34,13 @@ export function Health({ items }: { items: Status[] }) {
     <div className={`health ${state}${open ? " open" : ""}`} ref={box} role="status" aria-label={summary} tabIndex={0}>
       <i />
       <ul className="pop" aria-hidden>
-        {items.map((s) => <li key={s.id} className={s.state}><i />{s.text}</li>)}
+        {items.map((s) => (
+          <li key={s.id} className={s.state}>
+            <i /><span className="k">{s.label}</span><span className="v">{s.value}</span>
+            {/* what went wrong and what to do, only when something is wrong */}
+            {(s.state === "warn" || s.state === "bad") && <small>{s.text}</small>}
+          </li>
+        ))}
       </ul>
     </div>
   );

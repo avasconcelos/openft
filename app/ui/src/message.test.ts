@@ -34,3 +34,15 @@ describe("parse", () => {
     expect(label(parse("TNX FER QSO", ME))).toBe("Mensagem livre");
   });
 });
+
+describe("calls sent as a hash", () => {
+  it("are the call itself, without the brackets the decoder adds", () => {
+    expect(parse("PY4KS <AM150H> -10", "PY4KS")).toMatchObject({ kind: "me", call: "AM150H", to: "PY4KS" });
+    expect(parse("CQ <AM150H> IN80", "PY4KS")).toMatchObject({ kind: "cq", call: "AM150H" });
+    expect(parse("<PY4KS/P> K1ABC FN42", "")).toMatchObject({ call: "K1ABC", to: "PY4KS/P" });
+  });
+
+  it("an unknown hash stays as the decoder shows it", () => {
+    expect(parse("PY4KS <...> -10", "PY4KS").call).toBe("<...>");
+  });
+});

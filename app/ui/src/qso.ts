@@ -5,7 +5,7 @@ import { slotMsOf, type FtMode } from "./bands";
  * Calling CQ:     CQ ME GRID → (you pick who answered) → report → RR73
  * Answering:      DX ME GRID → R+report → 73
  */
-import { isCall } from "./message";
+import { bare, isCall } from "./message";
 
 export type Step = "cq" | "grid" | "report" | "rreport" | "rr73" | "73" | "wait73";
 
@@ -96,9 +96,14 @@ function learned(extra: string): Pick<Qso, "grid" | "rcvd"> {
   return r ? { rcvd: r[1] } : {};
 }
 
+/** The words of a received message, special calls without their brackets (see `bare`), so they match the station we work. */
+function words(msg: string): string[] {
+  return msg.trim().split(/\s+/).map(bare);
+}
+
 /** Double-click on a decode: start (or continue) a contact with its sender. */
 export function replyTo(h: Heard, me: Me, mode: FtMode = "FT8"): Qso | null {
-  const t = h.message.trim().split(/\s+/);
+  const t = words(h.message);
   const base = { report: formatReport(h.snr), even: !isEvenSlot(h.slotMs, mode), freq: Math.round(h.freq), done: false };
   if (t[0] === "CQ") {
     const dx = t.length >= 4 ? t[2] : t[1];
@@ -118,12 +123,12 @@ export function replyTo(h: Heard, me: Me, mode: FtMode = "FT8"): Qso | null {
 export function advance(q: Qso, heard: Heard[], me: Me): Qso {
   if (q.done || !q.dx) return q;
   if (q.step === "wait73") {
-    const got73 = heard.some((h) => h.message.trim() === `${me.call} ${q.dx} 73`);
+    const got73 = heard.some((h) => words(h.message).join(" ") === `${me.call} ${q.dx} 73`);
     const waited = (q.waited ?? 0) + 1;
     return got73 || waited >= WAIT_73_SLOTS ? { ...q, done: true } : { ...q, waited };
   }
   for (const h of heard) {
-    const t = h.message.trim().split(/\s+/);
+    const t = words(h.message);
     if (t[0] !== me.call || t[1] !== q.dx) continue;
     const s = nextStep(t[2] ?? "");
     if (!s) continue;
@@ -183,13 +188,13 @@ export function distanceKm(a: string, b: string): number | null {
 export function pickAnswer(q: Qso, heard: Heard[], me: Me, policy: CqPolicy): Heard | null {
   if (q.step !== "cq" || policy === "manual") return null;
   const answers = heard.filter((h) => {
-    const t = h.message.trim().split(/\s+/);
+    const t = words(h.message);
     return t[0] === me.call && isCall(t[1]);
   });
   if (!answers.length) return null;
   const score = (h: Heard) => {
     if (policy === "strongest") return h.snr;
-    const grid = h.message.trim().split(/\s+/)[2] ?? "";
+    const grid = words(h.message)[2] ?? "";
     return distanceKm(me.grid, grid) ?? -1;
   };
   return answers.reduce((best, h) => (score(h) > score(best) ? h : best));

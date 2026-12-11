@@ -128,3 +128,22 @@ describe("locks", () => {
     expect(locks(null, true)).toBe(true);
   });
 });
+
+describe("special calls sent as a hash, shown as <CALL>", () => {
+  it("their answer moves the contact on, though the decoder shows the call in brackets", () => {
+    let q = replyTo(row("CQ AM150H"), ME)!;
+    expect(q.dx).toBe("AM150H");
+    q = advance(q, [row("PY4KS <AM150H> -10")], ME);
+    expect(q.step).toBe("rreport");
+    expect(q.rcvd).toBe("-10");
+    q = advance(sent(q, message(q, ME)), [row("PY4KS <AM150H> RR73")], ME);
+    expect(q.step).toBe("73");
+    expect(message(q, ME)).toBe("AM150H PY4KS 73");
+    expect(sent(q, message(q, ME)).done).toBe(true);
+  });
+
+  it("answering a row with a bracketed call keeps the call itself", () => {
+    expect(replyTo(row("PY4KS <AM150H> -10"), ME)!.dx).toBe("AM150H");
+    expect(replyTo(row("CQ <AM150H> IN80"), ME)!.dx).toBe("AM150H");
+  });
+});
