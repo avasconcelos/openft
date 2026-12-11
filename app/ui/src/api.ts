@@ -89,7 +89,7 @@ export interface Clock {
 }
 export type RxEvent =
   | { kind: "level"; db: number }
-  | { kind: "spectrum"; binHz: number; bins: number[] }
+  | { kind: "spectrum"; binHz: number; lines: number[][] }
   | ({ kind: "slot" } & Slot)
   | { kind: "audio"; lost: string | null };
 

@@ -14,6 +14,7 @@ import { Menu, type Item } from "./Menu";
 import { advance, callCq, isEvenSlot, locks, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
 import { UpdateBar, useUpdates } from "./Update";
+import { startBlink } from "./blink";
 import { menuItem } from "./update-state";
 import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText, omlogText, NO_OMLOG } from "./Settings";
 import { HzField, OutputDrawer, TxBar } from "./Tx";
@@ -319,7 +320,7 @@ export function App() {
         if (e.kind === "spectrum") {
           if (onAirRef.current || !drawLine.current) return;
           const t0 = performance.now();
-          drawLine.current(e.binHz, e.bins);
+          for (const bins of e.lines) drawLine.current(e.binHz, bins);
           drawCost.current.push(performance.now() - t0);
         }
         else if (e.kind === "level") { setLevel(e.db); setLevels((l) => [...l, e.db].slice(-LEVEL_AVG_N)); }
@@ -458,6 +459,8 @@ export function App() {
   };
   const locked = locks(qso, !!onAir || tuneUntil !== null);
   const lockedRef = useRef(locked);
+  // the TX light and the step in progress blink only while a contact or anything on the air runs
+  useEffect(() => (locked ? startBlink(document.documentElement, window.matchMedia("(prefers-reduced-motion: reduce)").matches) : undefined), [locked]);
   lockedRef.current = locked;
   // a click that the lock turned down says why, for a few seconds, where the contact steps are
   const [nudged, setNudged] = useState(false);

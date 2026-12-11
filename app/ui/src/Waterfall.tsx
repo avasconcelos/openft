@@ -52,6 +52,9 @@ interface Props {
   locked: boolean;
 }
 
+/** One line drawn this often: lines arrive two at a time, 4 times a second (session.rs), and are drawn one by one so the picture moves smoothly. */
+const DRAW_EVERY_MS = 125;
+
 export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz, txHz, markers, worked, onPick, onMarker, locked }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(1000);
@@ -112,18 +115,30 @@ export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz,
         if (y >= img.height) break;
       }
     };
+    /** Lines heard since the last draw, oldest first. */
+    let queued: typeof history = [];
     const row = (v: Float32Array, rows: number) => {
+      queued.push({ v, floor: floor ?? 0, rows });
+    };
+    // one line per tick, or all at once if they piled up (the window was hidden): never falls behind
+    const draw = () => {
+      if (!queued.length) return;
       const w = cv.width;
-      const entry = { v, floor: floor ?? 0, rows };
-      history.unshift(entry);
+      const take = queued.length > 4 ? queued.length : 1;
+      // newest first, as on screen; lines made for a width the window no longer has are dropped
+      const fresh = queued.splice(0, take).reverse().filter((e) => e.v.length === w);
+      if (!fresh.length) return;
+      const rows = Math.min(cv.height, fresh.reduce((n, e) => n + e.rows, 0));
+      history.unshift(...fresh);
       let total = 0;
       const keepN = history.findIndex((h) => (total += h.rows) >= cv.height);
       if (keepN >= 0) history.length = keepN + 1;
       ctx.drawImage(cv, 0, 0, w, cv.height - rows, 0, rows, w, cv.height - rows);
-      const line = ctx.createImageData(w, rows);
-      paint(line, [entry]);
-      ctx.putImageData(line, 0, 0);
+      const lines = ctx.createImageData(w, rows);
+      paint(lines, fresh);
+      ctx.putImageData(lines, 0, 0);
     };
+    const drawing = setInterval(draw, DRAW_EVERY_MS);
     repaint.current = () => {
       if (!history.length) return;
       const img = ctx.getImageData(0, 0, cv.width, cv.height);
@@ -146,6 +161,7 @@ export function Waterfall({ advanced, slotS, bw, subscribe, theme, colors, rxHz,
       row(px, t.speed === "fast" ? 2 : 1);
     });
     return () => {
+      clearInterval(drawing);
       ro.disconnect();
       unsubscribe();
       repaint.current = undefined;

@@ -145,16 +145,18 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .state { display:flex; align-items:center; gap:8px; min-width:150px; font-weight:700; }
 .state .led { width:9px; height:9px; border-radius:50%; background:var(--line); }
 .txbar.on .state { color:var(--tx); }
-.txbar.on .led { background:var(--tx); animation:pulse 1s infinite; }
-@keyframes pulse { 50% { opacity:.25; } }
+.txbar.on .led { background:var(--tx); }
+/* what blinks during a contact (TX on air, the step in progress) blinks by a class switched twice a second (blink.ts):
+   a CSS animation that never ends makes WebKit compose every frame, 60 a second, which took most of a core */
+[data-blink] .txbar.on .led { opacity:.25; }
 .steps { display:flex; align-items:center; gap:2px; list-style:none; margin:0; padding:0; }
 .steps li.step { font-size:13px; padding:2px 12px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }
 .steps li.step.done { border-color:var(--cq); color:var(--cq); }
-.steps li.step.now { border-color:var(--accent); color:var(--accent); animation:blink 1.1s ease-in-out infinite; }
+.steps li.step.now { border-color:var(--accent); color:var(--accent); }
+[data-blink] .steps li.step.now { background:color-mix(in srgb, var(--accent) 22%, transparent); }
 .steps li.arrow { color:var(--line); font-size:14px; padding:0 4px; }
-.steps li.arrow.go { color:var(--accent); animation:nudge .9s ease-in-out infinite; }
-@keyframes blink { 50% { background:color-mix(in srgb, var(--accent) 22%, transparent); } }
-@keyframes nudge { 0%, 100% { transform:translateX(-2px); opacity:.5; } 50% { transform:translateX(3px); opacity:1; } }
+.steps li.arrow.go { color:var(--accent); transform:translateX(-2px); opacity:.5; }
+[data-blink] .steps li.arrow.go { transform:translateX(3px); opacity:1; }
 .nextmsg { text-align:center; }
 .nextmsg small { color:var(--muted); font-size:11px; }
 .nextmsg .mono { font-size:14px; }
@@ -272,7 +274,6 @@ main.locked .pane .row:hover { background:none; }
 .radio .freq { font-size:15px; font-weight:600; letter-spacing:.02em; }
 .radio.bad .freq { color:var(--me); font-size:13px; font-weight:400; }
 
-@keyframes blink { 50% { opacity:.3; } }
 .radiopick { font-weight:600; }
 
 /* settings screen */
@@ -327,7 +328,6 @@ main.locked .pane .row:hover { background:none; }
 .health.ok i { background:var(--cq); }
 .health.warn i { background:var(--new); }
 .health.bad i { background:var(--me); box-shadow:0 0 0 4px color-mix(in srgb, var(--me) 25%, transparent); }
-.health.wait i { animation:blink 1.2s ease-in-out infinite; }
 .health:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .health .pop { position:absolute; top:calc(100% + 10px); right:-8px; margin:0; padding:8px 12px; list-style:none; display:grid; gap:6px; width:max-content; max-width:360px; background:var(--raised); color:var(--text); border:1px solid var(--line); border-radius:9px; box-shadow:0 10px 30px rgba(0,0,0,.35); font-size:13px; opacity:0; transform:translateY(-4px); pointer-events:none; transition:opacity .12s, transform .12s; z-index:30; }
 .health:hover .pop, .health:focus-visible .pop, .health.open .pop { opacity:1; transform:none; }
@@ -338,7 +338,7 @@ main.locked .pane .row:hover { background:none; }
 .health .pop li.warn { color:var(--new); } .health .pop li.warn i { background:var(--new); }
 .health .pop li.bad { color:var(--me); } .health .pop li.bad i { background:var(--me); }
 .burger { font-size:15px; line-height:1; color:var(--muted); }
-@media (prefers-reduced-motion: reduce) { .health .pop { transition:none; } .health.wait i { animation:none; } }
+@media (prefers-reduced-motion: reduce) { .health .pop { transition:none; } }
 
 /* pickers in the top bar (radio, band) and menu alignment */
 .pick { display:inline-flex; align-items:center; gap:8px; background:var(--raised); border:1px solid var(--line); border-radius:8px; padding:4px 10px; color:var(--text); font:600 14px "Atkinson Hyperlegible", sans-serif; cursor:pointer; }
@@ -642,3 +642,4 @@ main.locked .pane .row:hover { background:none; }
 /* a fade only: a moving row gets a layer of its own, and on some graphics cards WebKit paints those over the waterfall */
 @keyframes rowin { from { opacity:0; } to { opacity:1; } }
 @media (prefers-reduced-motion: reduce) { .pane .row { animation:none; } }
+
