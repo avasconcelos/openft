@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use cpal::traits::{DeviceTrait, HostTrait};
 
 use crate::AudioError;
@@ -58,20 +60,43 @@ pub fn is_virtual(name: &str) -> bool {
 /// sound server and never closes it, so making one per call ran the server out
 /// of connections ("too many client application connections") and the lists
 /// fell back to raw ALSA cards.
-pub(crate) fn host() -> &'static cpal::Host {
-    static HOST: std::sync::OnceLock<cpal::Host> = std::sync::OnceLock::new();
-    HOST.get_or_init(|| {
-        #[cfg(target_os = "linux")]
-        if let Some(id) = cpal::available_hosts()
-            .into_iter()
-            .find(|h| h.name().eq_ignore_ascii_case("pulseaudio"))
-        {
-            if let Ok(host) = cpal::host_from_id(id) {
-                return host;
-            }
+///
+/// But not kept forever: when its connection drops ("PulseAudio disconnected"),
+/// every later list and open failed the same way until openft was restarted.
+/// A dropped connection is let go, and the next call makes a new one.
+pub(crate) fn host() -> Arc<cpal::Host> {
+    let mut slot = HOST.lock().unwrap_or_else(|e| e.into_inner());
+    slot.get_or_insert_with(|| Arc::new(make_host())).clone()
+}
+
+static HOST: Mutex<Option<Arc<cpal::Host>>> = Mutex::new(None);
+
+fn make_host() -> cpal::Host {
+    #[cfg(target_os = "linux")]
+    if let Some(id) = cpal::available_hosts()
+        .into_iter()
+        .find(|h| h.name().eq_ignore_ascii_case("pulseaudio"))
+    {
+        if let Ok(host) = cpal::host_from_id(id) {
+            return host;
         }
-        cpal::default_host()
-    })
+    }
+    cpal::default_host()
+}
+
+/// Whether an error says the connection to the sound server is gone.
+pub(crate) fn connection_lost(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    e.contains("disconnected")
+        || e.contains("connection terminated")
+        || e.contains("connection refused")
+}
+
+/// Lets the host go when `error` says its connection is gone, so the next call reconnects.
+pub(crate) fn check_host(error: &str) {
+    if connection_lost(error) {
+        *HOST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 fn all_devices(output: bool) -> Result<Vec<cpal::Device>, AudioError> {
@@ -81,7 +106,11 @@ fn all_devices(output: bool) -> Result<Vec<cpal::Device>, AudioError> {
     } else {
         h.input_devices().map(|d| d.collect())
     };
-    list.map_err(|e| AudioError::Backend(e.to_string()))
+    list.map_err(|e| {
+        let e = e.to_string();
+        check_host(&e);
+        AudioError::Backend(e)
+    })
 }
 
 /// Lists audio inputs, real ones first. Virtual inputs only when `include_virtual`.
@@ -167,6 +196,18 @@ fn find(query: &str, output: bool) -> Result<cpal::Device, AudioError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tells_a_dropped_sound_server_from_other_errors() {
+        assert!(connection_lost(
+            "Failed to list sinks: PulseAudio disconnected"
+        ));
+        assert!(connection_lost("Connection terminated"));
+        assert!(!connection_lost("device not found"));
+        assert!(!connection_lost(
+            "The requested stream configuration is not supported"
+        ));
+    }
+
     use super::*;
 
     #[test]

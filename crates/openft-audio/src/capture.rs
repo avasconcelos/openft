@@ -46,7 +46,19 @@ struct CpalBackend {
 const BLOCKS_PER_SECOND: u32 = 20;
 
 impl Backend for CpalBackend {
-    fn open(&mut self, mut sink: Sink, mut on_error: OnError) -> Result<Box<dyn Any>, String> {
+    fn open(&mut self, sink: Sink, on_error: OnError) -> Result<Box<dyn Any>, String> {
+        // a dropped connection to the sound server is let go, so the next attempt reconnects
+        self.open_stream(sink, on_error)
+            .inspect_err(|e| devices::check_host(e))
+    }
+}
+
+impl CpalBackend {
+    fn open_stream(
+        &mut self,
+        mut sink: Sink,
+        mut on_error: OnError,
+    ) -> Result<Box<dyn Any>, String> {
         let device = devices::find_device(&self.query).map_err(|e| e.to_string())?;
         let cfg = device.default_input_config().map_err(|e| e.to_string())?;
         let (rate, channels) = (cfg.sample_rate(), cfg.channels());
@@ -72,7 +84,11 @@ impl Backend for CpalBackend {
                         .unwrap_or(frames as f64 / f64::from(rate));
                     sink(data, rate, channels, ago)
                 },
-                move |e| on_error(e.to_string()),
+                move |e| {
+                    let e = e.to_string();
+                    devices::check_host(&e);
+                    on_error(e)
+                },
                 None,
             )
             .map_err(|e| e.to_string())?;
