@@ -83,6 +83,9 @@ struct ClockOut {
     offset_s: Option<f64>,
 }
 
+/// How often the clock is checked again while openft is open.
+const CLOCK_EVERY: Duration = Duration::from_secs(600);
+
 fn clock_out(status: &ClockStatus) -> ClockOut {
     match status {
         ClockStatus::Good { offset_s } => ClockOut {
@@ -951,6 +954,12 @@ fn start_listening(
             {
                 o.decodes(*start_ms, decodes);
             }
+            if let session::Event::Audio { lost } = &e {
+                match lost {
+                    Some(why) => applog::line("audio", &format!("input lost: {why}")),
+                    None => applog::line("audio", "input back"),
+                }
+            }
             let _ = app2.emit("rx", e);
         });
         session::run(capture.blocks(), mode, &stop2, emit);
@@ -986,6 +995,15 @@ fn main() {
                 ),
             );
             memory::start_logging();
+            // the clock can slip while openft is open (a time service that corrects only now and then):
+            // look again every 10 minutes, not only when listening starts
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(CLOCK_EVERY);
+                let status =
+                    openft_clock::check(openft_clock::DEFAULT_SERVER, Duration::from_secs(3));
+                let _ = handle.emit("clock", clock_out(&status));
+            });
             // before anything opens a radio: our own rigctld left by a crash
             #[cfg(target_os = "linux")]
             if let Ok(dir) = app.path().app_data_dir() {
