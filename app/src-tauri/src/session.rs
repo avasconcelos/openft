@@ -16,6 +16,8 @@ use serde::Serialize;
 pub const FFT_SIZE: usize = 4096;
 /// Waterfall lines per second.
 pub const LINES_PER_SECOND: usize = 8;
+/// Lines sent together: each event costs the window a lot (it goes through its main thread), so 4 a second, not 8.
+pub const LINES_PER_EVENT: usize = 2;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -60,8 +62,8 @@ pub fn sender_of(message: &str) -> Option<&str> {
 pub enum Event {
     /// Input level in dB (WSJT-X scale), about once a second.
     Level { db: f32 },
-    /// One waterfall line: dB per bin from 0 Hz up to `max_hz`.
-    Spectrum { bin_hz: f32, bins: Vec<f32> },
+    /// Waterfall lines, oldest first, each in dB per bin from 0 Hz up to `max_hz`.
+    Spectrum { bin_hz: f32, lines: Vec<Vec<f32>> },
     /// Decodes of one slot, sorted by frequency.
     Slot {
         label: String,
@@ -137,6 +139,7 @@ pub fn run(
     let hop = SLOT_SAMPLE_RATE as usize / LINES_PER_SECOND;
     let mut window: Vec<f32> = Vec::with_capacity(FFT_SIZE * 2);
     let mut since_line = 0;
+    let mut lines: Vec<Vec<f32>> = Vec::with_capacity(LINES_PER_EVENT);
     let (mut peak, mut level_samples) = (0.0f32, 0);
     while !stop.load(Ordering::Relaxed) {
         let ev = match blocks.recv_timeout(Duration::from_millis(100)) {
@@ -165,10 +168,13 @@ pub fn run(
                     since_line -= hop;
                     let mut line = spectrum.line(&window);
                     line.truncate(bins);
-                    emit(Event::Spectrum {
-                        bin_hz: bin_hz(FFT_SIZE),
-                        bins: line,
-                    });
+                    lines.push(line);
+                    if lines.len() == LINES_PER_EVENT {
+                        emit(Event::Spectrum {
+                            bin_hz: bin_hz(FFT_SIZE),
+                            lines: std::mem::take(&mut lines),
+                        });
+                    }
                 }
                 if let Some(slot) = collector.push(first_sample_time, &samples) {
                     let _ = slot_tx.send(slot);
@@ -242,11 +248,17 @@ mod tests {
                 && d.flag.as_deref() == Some("br")),
             "{decodes:?}"
         );
-        let lines = events
+        let lines: usize = events
             .iter()
-            .filter(|e| matches!(e, Event::Spectrum { .. }))
-            .count();
+            .filter_map(|e| match e {
+                Event::Spectrum { lines, .. } => Some(lines.len()),
+                _ => None,
+            })
+            .sum();
         assert!((100..=125).contains(&lines), "{lines} lines");
+        assert!(events.iter().all(
+            |e| !matches!(e, Event::Spectrum { lines, .. } if lines.len() != LINES_PER_EVENT)
+        ));
         assert!(events
             .iter()
             .any(|e| matches!(e, Event::Level { db } if *db == 45.0)));
