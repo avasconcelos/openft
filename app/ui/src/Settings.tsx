@@ -11,6 +11,8 @@ import { Menu, Select, type Opt } from "./Menu";
 import { NO_RIG, RigFields } from "./Rig";
 import { PALETTES } from "./waterfall-math";
 import { hideTip, showText } from "./Tip";
+import { WorkedLabel } from "./WorkedLabel";
+import { applyTextSize, applyTheme } from "./look";
 import { indexLog, workedState, workedTip, type WorkedScope } from "./worked";
 import { countryName } from "./country";
 import { humanError } from "./errors";
@@ -30,7 +32,14 @@ export interface Prefs {
   drawersOpen: boolean;
   /** Messages kept in the band list. */
   listMax: number;
+  /** The log's mark (new country…) on the whole row, with its name, not only a stripe. */
+  wholeRow: boolean;
+  /** Text size, in percent (TEXT_SIZES). */
+  textSize: number;
 }
+
+/** Text sizes offered, in percent. */
+export const TEXT_SIZES: [number, Key][] = [[100, "set.textSize.normal"], [115, "set.textSize.large"], [130, "set.textSize.larger"]];
 
 export type Tab = "station" | "radios" | "operation" | "programs" | "look";
 const TABS: [Tab, Key][] = [["station", "set.tab.station"], ["radios", "set.tab.radios"], ["operation", "set.tab.operation"], ["programs", "set.tab.programs"], ["look", "set.tab.look"]];
@@ -127,6 +136,9 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
   });
   const setOm = (patch: Partial<api.OmlogSettings>) => setS({ ...s, omlog: { ...om, ...patch } });
   const [prefs, setPrefs] = useState(initialPrefs);
+  // theme and text size show at once; the main screen puts back the saved ones when this closes
+  useEffect(() => applyTheme(prefs.theme), [prefs.theme]);
+  useEffect(() => applyTextSize(prefs.textSize), [prefs.textSize]);
   const changed = JSON.stringify(s) !== JSON.stringify(base) || JSON.stringify(prefs) !== JSON.stringify(initialPrefs);
   const close = async () => {
     if (changed && !(await ask(t("set.discard"), { title: t("set.title"), kind: "warning", okLabel: t("set.discardOk"), cancelLabel: t("set.keepEditing") }))) return;
@@ -314,9 +326,11 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                   <button type="button" aria-pressed={prefs.worked === "any"} onClick={() => setPrefs({ ...prefs, worked: "any" })}>{t("set.worked.any")}</button>
                   <button type="button" aria-pressed={prefs.worked === "band"} onClick={() => setPrefs({ ...prefs, worked: "band" })}>{t("set.worked.band")}</button>
                 </div>
-                <WorkedPreview scope={prefs.worked} />
+                <WorkedPreview scope={prefs.worked} whole={prefs.wholeRow} />
                 <small>{t("set.worked.hint")}</small>
               </div>
+              <label className="check"><input type="checkbox" checked={prefs.wholeRow} onChange={(e) => setPrefs({ ...prefs, wholeRow: e.target.checked })} /> {t("set.wholeRow")}</label>
+              <small>{t("set.wholeRowHint")}</small>
               <label className="check"><input type="checkbox" checked={prefs.holdTx} onChange={(e) => setPrefs({ ...prefs, holdTx: e.target.checked })} /> {t("set.hold")}</label>
               <small>{t("set.holdHint")}</small>
             </section>
@@ -397,6 +411,12 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                 </div>
                 <small>{t("set.modeHint")}</small>
               </div>
+              <div className="field">{t("set.textSize")}
+                <div className="seg" role="group" aria-label={t("set.textSize")}>
+                  {TEXT_SIZES.map(([n, k]) => <button key={n} type="button" aria-pressed={prefs.textSize === n} onClick={() => setPrefs({ ...prefs, textSize: n })}>{t(k)}</button>)}
+                </div>
+                <small>{t("set.textSizeHint")}</small>
+              </div>
               <div className="field">{t("set.listMax")}
                 <div className="seg" role="group" aria-label={t("set.listMax")}>
                   {LIST_MAX_CHOICES.map((n) => <button key={n} type="button" aria-pressed={prefs.listMax === n} onClick={() => setPrefs({ ...prefs, listMax: n })}>{n}</button>)}
@@ -431,9 +451,9 @@ const SAMPLE: [call: string, country: string, flag: string, grid: string][] = [
   ["JT1CO", "Mongolia", "mn", "ON48"], ["K1ABC", "United States", "us", "FN42"], ["JA1XYZ", "Japan", "jp", "PM95"], ["PY2AAA", "Brazil", "br", "GG66"],
 ];
 
-function WorkedPreview({ scope }: { scope: WorkedScope }) {
+function WorkedPreview({ scope, whole }: { scope: WorkedScope; whole: boolean }) {
   return (
-    <div className="worked-preview" aria-hidden>
+    <div className={`worked-preview${whole ? " whole" : ""}`} aria-hidden>
       {SAMPLE.map(([call, country, flag, grid]) => {
         const w = workedState(SAMPLE_LOG, call, country, "15m", "FT8", scope)!;
         const name = countryName(country, flag);
@@ -442,6 +462,7 @@ function WorkedPreview({ scope }: { scope: WorkedScope }) {
             <span className={`flag fi fi-${flag}`} />
             <span className="call"><span className="c" onMouseEnter={(e) => showText(e, workedTip(w, name))} onMouseLeave={hideTip}>{call}</span><span className="where">{name} · {grid}</span></span>
             <span className="text mono k-cq">CQ {call} {grid}</span>
+            <WorkedLabel state={w.state} />
           </div>
         );
       })}
