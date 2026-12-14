@@ -3,3 +3,4 @@
 node_modules/
 /app/ui/dist
 /app/src-tauri/gen
+/app/src-tauri/hamlib

@@ -46,6 +46,17 @@
         ],
         "section": "hamradio"
       }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "PortugueseBR",
+          "English",
+          "Spanish"
+        ],
+        "displayLanguageSelector": false
+      }
     }
   },
   "plugins": {
