@@ -185,7 +185,8 @@ export const clearLog = () => invoke<string | null>("clear_log");
 export const exportContacts = (path: string, contacts: Contact[]) => invoke<number>("export_contacts", { path, contacts });
 
 /** On the air, what the radio itself reports; null where it can't tell. ALC is 0–1. */
-export interface Meters { ptt: boolean | null; powerW: number | null; swr: number | null; alc: number | null }
+/** `metersOnRadio`: openft can't read this radio's SWR and ALC right (both stay null); the person looks at the radio. */
+export interface Meters { ptt: boolean | null; powerW: number | null; swr: number | null; alc: number | null; metersOnRadio: boolean }
 export type RigEvent =
   | { kind: "state"; freqHz: number; mode: string }
   | { kind: "lost"; reason: string }
