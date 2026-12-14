@@ -20,6 +20,8 @@ import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText, pskVa
 import { HzField, OutputDrawer, TxBar } from "./Tx";
 import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
+import { applyTextSize, applyTheme, applyWholeRow } from "./look";
+import { WorkedLabel } from "./WorkedLabel";
 import { indexLog, workedState, workedTip, type WorkedScope, type WorkedState } from "./worked";
 import { humanError, knownError } from "./errors";
 import { bootStep, startBoot, type BootEvent } from "./boot";
@@ -59,6 +61,8 @@ function loadPrefs(): Prefs {
     worked: stored("worked-scope", "band") as WorkedScope,
     drawersOpen: stored("drawers-open", "1") === "1",
     listMax: Number(stored("list-max", String(LIST_MAX))) || LIST_MAX,
+    wholeRow: stored("whole-row", "0") === "1",
+    textSize: Number(stored("text-size", "100")) || 100,
   };
 }
 
@@ -68,6 +72,7 @@ function storePrefs(p: Prefs) {
   set("advanced", p.advanced ? "1" : "0"); set("wait-73", p.wait73 ? "1" : "0"); set("hold-tx", p.holdTx ? "1" : "0");
   set("drawers-open", p.drawersOpen ? "1" : "0");
   set("list-max", String(p.listMax));
+  set("whole-row", p.wholeRow ? "1" : "0"); set("text-size", String(p.textSize));
 }
 
 const initialPrefs = loadPrefs();
@@ -191,10 +196,17 @@ export function App() {
   finishRef.current = finish;
   const drawLine = useRef<((binHz: number, bins: number[]) => void) | null>(null);
 
+  // again when Settings closes: what was only tried there goes back to what is saved
+  const trying = !!editing;
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    if (trying) return;
+    applyTheme(theme);
+    applyTextSize(prefs.textSize);
+  }, [theme, prefs.textSize, trying]);
+  useEffect(() => {
     document.documentElement.lang = prefs.lang;
-  }, [theme, prefs.lang]);
+    applyWholeRow(prefs.wholeRow);
+  }, [prefs.lang, prefs.wholeRow]);
   useEffect(() => {
     for (const [k, v] of [["contacts", contactsOpen]] as const) localStorage.setItem(`openft-${k}`, v ? "1" : "0");
     localStorage.setItem("openft-power", String(power));
@@ -636,7 +648,7 @@ export function App() {
       {boot.phase !== "ready" && <Loading boot={boot} onRetry={retryOpen}>{bootChoice}</Loading>}
       <header className="bar">
         <div className="side">
-        <div className="brand">open<span>ft</span></div>
+        <div className="brand">open<span>ft</span><small className="stage" title={t("stage.tip")}>{t("stage.alpha")}</small></div>
         <Menu align="left" className="pick mainmenu" title={t("menu")} label={<><span className="burger" aria-hidden>☰</span>{myCall || t("menu")}</>} items={[[t("menu.log"), () => setLogOpen(true)], [t("menu.settings"), () => setEditing("station")], "-",
           upd.state.kind === "found" ? [t("upd.menuInstall", { v: upd.state.version }), () => (onAir || qso ? upd.setLater(false) : upd.install())]
             : [t(menuItem(upd.state).key, { cur: upd.current }), () => upd.look(true)]]} />
@@ -801,8 +813,9 @@ const DecodeList = memo(function DecodeList({ slots, worked, selected, onPick, o
               {r.flag ? <span className={`flag fi fi-${r.flag}`} title={r.country ?? ""} /> : <span />}
               <span className="call"><span className="c">{r.info.call ?? "—"}</span><span className="where">{[r.country && countryName(r.country, r.flag), r.info.grid].filter(Boolean).join(" · ")}</span></span>
               <span className={`text mono k-${r.info.kind}`} onMouseEnter={(e) => showTip(e, r.info)} onMouseLeave={hideTip}>{r.message}</span>
-              {r.tx ? <span className="txmark mono">TX</span> : <Bars snr={r.snr} />}
-              {r.tx ? <span className="adv" /> : <span className="adv mono">{r.snr > 0 ? "+" : ""}{r.snr} dB · {r.dt.toFixed(1)} s · {Math.round(r.freq)} Hz</span>}
+              <WorkedLabel state={w?.state} />
+              {r.tx ? <span className="txmark mono">TX</span> : <span className="db mono">{r.snr > 0 ? "+" : ""}{r.snr} dB</span>}
+              {r.tx ? <span className="adv" /> : <span className="adv mono"><span>{r.dt.toFixed(1)} s</span><span>{Math.round(r.freq)} Hz</span></span>}
             </div>
             );
           })}
@@ -837,16 +850,6 @@ function Contacts({ list, open, onToggle, onLog }: { list: api.Contact[]; open: 
         </div>
       )}
     </div>
-  );
-}
-
-/** Signal strength as 4 bars. */
-function Bars({ snr }: { snr: number }) {
-  const on = [-15, -5, 5, 15].filter((t) => snr >= t).length;
-  return (
-    <span className="sig" title={`${snr} dB`}>
-      {[5, 8, 11, 14].map((h, i) => <i key={h} className={i < on ? "on" : ""} style={{ height: h }} />)}
-    </span>
   );
 }
 
