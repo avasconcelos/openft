@@ -102,6 +102,29 @@ pub fn parse_models(text: &str) -> Vec<Model> {
         .collect()
 }
 
+/// What rigctld is started with. RTS and DTR are held off: opening a serial
+/// port raises both, and many interfaces (the Xiegu DE-19, home-made ones)
+/// key the transmitter with one of them. openft keys only by CAT or VOX, so
+/// a raised line would be a transmission nobody asked for and Stop cannot end.
+fn rigctld_args(model: u32, device: &str, baud: u32, port: u16) -> Vec<String> {
+    [
+        "-m",
+        &model.to_string(),
+        "-r",
+        device,
+        "-s",
+        &baud.to_string(),
+        "-C",
+        "rts_state=OFF,dtr_state=OFF",
+        "-T",
+        "127.0.0.1",
+        "-t",
+        &port.to_string(),
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
 /// A `rigctld` started by openft; stopped when dropped.
 pub struct Rigctld {
     child: Child,
@@ -114,15 +137,7 @@ impl Rigctld {
     pub fn start(model: u32, device: &str, baud: u32) -> Result<Rigctld, RigError> {
         let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
         let child = hamlib("rigctld")
-            .args([
-                "-m",
-                &model.to_string(),
-                "-r",
-                device,
-                "-s",
-                &baud.to_string(),
-            ])
-            .args(["-T", "127.0.0.1", "-t", &port.to_string()])
+            .args(rigctld_args(model, device, baud, port))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -302,6 +317,14 @@ impl Rig {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn rigctld_never_raises_rts_or_dtr() {
+        let a = rigctld_args(3088, "/dev/ttyUSB0", 19200, 4532);
+        let at = a.iter().position(|x| x == "-C").expect("a -C option");
+        assert_eq!(a[at + 1], "rts_state=OFF,dtr_state=OFF");
+        assert_eq!(a[..6], ["-m", "3088", "-r", "/dev/ttyUSB0", "-s", "19200"]);
+    }
 
     #[test]
     fn a_bundled_hamlib_program_wins_over_the_path() {
