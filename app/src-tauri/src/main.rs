@@ -995,6 +995,10 @@ fn main() {
                 ),
             );
             memory::start_logging();
+            // the Windows installer carries Hamlib; elsewhere it comes with the system
+            if let Ok(dir) = app.path().resource_dir() {
+                openft_rig::use_hamlib_dir(dir.join("hamlib"));
+            }
             // the clock can slip while openft is open (a time service that corrects only now and then):
             // look again every 10 minutes, not only when listening starts
             let handle = app.handle().clone();

@@ -1,0 +1,57 @@
+name: Windows installer
+
+# Builds the Windows installer (NSIS .exe) with Hamlib inside, so a radio
+# works without installing anything else. Experimental: it is kept as a
+# download on the run's page and does not go into releases yet.
+on:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  HAMLIB_VERSION: "4.7.2"
+  # SHA1SUM-w64 published with the release lists 97e101d8bb0174021d1dab8629c3a0b9c274f9ee
+  HAMLIB_SHA256: "8553bc6c5c6032e8debf99c017e98f58fed7e07e7c25d04815dc3e8bbe3304c7"
+
+jobs:
+  nsis:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - run: npm ci
+        working-directory: app/ui
+      - name: Hamlib for Windows
+        shell: bash
+        run: |
+          zip="hamlib-w64-${HAMLIB_VERSION}.zip"
+          curl -sSLfo "$RUNNER_TEMP/$zip" "https://github.com/Hamlib/Hamlib/releases/download/${HAMLIB_VERSION}/$zip"
+          echo "${HAMLIB_SHA256}  $RUNNER_TEMP/$zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/$zip" -d "$RUNNER_TEMP/hamlib"
+          src="$RUNNER_TEMP/hamlib/hamlib-w64-${HAMLIB_VERSION}"
+          dst=app/src-tauri/hamlib
+          mkdir -p "$dst"
+          # only what openft runs, the libraries they load, and Hamlib's licenses (LGPL)
+          cp "$src"/bin/{rigctld,rigctl}.exe "$src"/bin/*.dll "$dst"/
+          cp "$src"/{COPYING.LIB,COPYING,LICENSE,AUTHORS}.txt "$dst"/
+          ls -l "$dst"
+      # ft8_lib uses C variable-length arrays, which MSVC's cl.exe rejects.
+      - run: echo "CC=clang-cl" >> $env:GITHUB_ENV
+      - name: Build the installer
+        shell: bash
+        working-directory: app/src-tauri
+        run: |
+          echo '{"bundle":{"createUpdaterArtifacts":false,"resources":{"hamlib/":"hamlib/"}}}' > "$RUNNER_TEMP/windows.json"
+          ../ui/node_modules/.bin/tauri build --bundles nsis --config "$RUNNER_TEMP/windows.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openft-windows-installer
+          path: target/release/bundle/nsis/*.exe
+          retention-days: 14

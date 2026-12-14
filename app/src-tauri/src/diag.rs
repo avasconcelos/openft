@@ -6,9 +6,8 @@ use std::process::Command;
 
 use crate::settings::Settings;
 
-fn first_line(cmd: &str, args: &[&str]) -> String {
-    Command::new(cmd)
-        .args(args)
+fn first_line(mut cmd: Command, args: &[&str]) -> String {
+    cmd.args(args)
         .output()
         .ok()
         .map(|o| {
@@ -67,7 +66,11 @@ pub fn report(settings: &Settings, ui: &str) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "# openft {} diagnostics", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(out, "system: {}", system());
-    let _ = writeln!(out, "rigctld: {}", first_line("rigctld", &["--version"]));
+    let _ = writeln!(
+        out,
+        "rigctld: {}",
+        first_line(openft_rig::hamlib("rigctld"), &["--version"])
+    );
     let _ = writeln!(out, "screen: {ui}");
 
     let _ = writeln!(out, "\n## Station");

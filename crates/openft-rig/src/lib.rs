@@ -6,7 +6,9 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 mod ports;
@@ -27,6 +29,36 @@ pub enum RigError {
     Io(#[from] std::io::Error),
 }
 
+static HAMLIB_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where an installer put Hamlib's programs (the Windows installer carries
+/// its own). Without it, or when a program is missing there, the system's
+/// Hamlib on the PATH is used.
+pub fn use_hamlib_dir(dir: PathBuf) {
+    let _ = HAMLIB_DIR.set(dir);
+}
+
+/// A Hamlib program (`rigctld`, `rigctl`), ready to get its arguments.
+pub fn hamlib(name: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program(HAMLIB_DIR.get().map(PathBuf::as_path), name));
+    #[cfg(windows)]
+    {
+        // openft is a window app: without this every rigctld opens a console window
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// The program to run: the one in `dir` when it is there, else `name` from the PATH.
+fn program(dir: Option<&Path>, name: &str) -> PathBuf {
+    dir.map(|d| d.join(name).with_extension(std::env::consts::EXE_EXTENSION))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
 /// A radio model Hamlib knows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
@@ -37,10 +69,7 @@ pub struct Model {
 
 /// Models listed by `rigctl -l`.
 pub fn models() -> Result<Vec<Model>, RigError> {
-    let out = Command::new("rigctl")
-        .arg("-l")
-        .output()
-        .map_err(not_installed)?;
+    let out = hamlib("rigctl").arg("-l").output().map_err(not_installed)?;
     Ok(parse_models(&String::from_utf8_lossy(&out.stdout)))
 }
 
@@ -84,7 +113,7 @@ impl Rigctld {
     /// waits until it accepts connections.
     pub fn start(model: u32, device: &str, baud: u32) -> Result<Rigctld, RigError> {
         let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-        let child = Command::new("rigctld")
+        let child = hamlib("rigctld")
             .args([
                 "-m",
                 &model.to_string(),
@@ -273,6 +302,21 @@ impl Rig {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_bundled_hamlib_program_wins_over_the_path() {
+        let dir = std::env::temp_dir().join(format!("openft-hamlib-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir
+            .join("rigctld")
+            .with_extension(std::env::consts::EXE_EXTENSION);
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(program(Some(&dir), "rigctld"), exe);
+        // missing there, or no folder at all: the system's, from the PATH
+        assert_eq!(program(Some(&dir), "rigctl"), PathBuf::from("rigctl"));
+        assert_eq!(program(None, "rigctld"), PathBuf::from("rigctld"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A fake rigctld: answers like the real one and records what it was told.
     fn fake(freq: u64) -> (String, Arc<Mutex<Vec<String>>>) {
