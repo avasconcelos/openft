@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Meters } from "./api";
 import { txWarnings } from "./TxPanel";
 
-const m = (p: Partial<Meters>): Meters => ({ ptt: true, powerW: 40, swr: 1.2, alc: 0.3, ...p });
+const m = (p: Partial<Meters>): Meters => ({ ptt: true, powerW: 40, swr: 1.2, alc: 0.3, metersOnRadio: false, ...p });
 
 describe("txWarnings", () => {
   it("nothing to say when all is well, or too early to tell", () => {

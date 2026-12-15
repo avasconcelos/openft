@@ -39,6 +39,8 @@ export interface Prefs {
   wholeRow: boolean;
   /** Text size, in percent (TEXT_SIZES). */
   textSize: number;
+  /** During a contact or while on the air, clicks on the screen are turned down (the default). */
+  lockScreen: boolean;
 }
 
 /** Text sizes offered, in percent. */
@@ -340,6 +342,8 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                 </div>
                 <small>{t(`set.queueHint.${prefs.queue}`)}</small>
               </div>
+              <label className="check"><input type="checkbox" checked={prefs.lockScreen} onChange={(e) => setPrefs({ ...prefs, lockScreen: e.target.checked })} /> {t("set.lockScreen")}</label>
+              <small>{t("set.lockScreenHint")}</small>
               <label className="check"><input type="checkbox" checked={prefs.holdTx} onChange={(e) => setPrefs({ ...prefs, holdTx: e.target.checked })} /> {t("set.hold")}</label>
               <small>{t("set.holdHint")}</small>
             </section>

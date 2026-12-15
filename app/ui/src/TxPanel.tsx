@@ -35,9 +35,9 @@ export function TxPanel({ meters, onAirMs, catPtt, output, power, tuneLeft }: {
         <dt>{t("txp.power")}</dt>
         <dd>{meters?.powerW != null ? <><Bar value={meters.powerW} max={100} /> {meters.powerW.toFixed(0)} W</> : unknown}</dd>
         <dt>ALC</dt>
-        <dd>{meters?.alc != null ? <><Bar value={meters.alc} max={1} bad={meters.alc >= 0.9} /> {Math.round(meters.alc * 100)}%</> : unknown}</dd>
+        <dd>{meters?.metersOnRadio ? t("txp.onRadio") : meters?.alc != null ? <><Bar value={meters.alc} max={1} bad={meters.alc >= 0.9} /> {Math.round(meters.alc * 100)}%</> : unknown}</dd>
         <dt>SWR</dt>
-        <dd>{meters?.swr != null ? <span className={meters.swr >= 2.5 ? "bad" : ""}>{meters.swr.toFixed(1)}</span> : unknown}</dd>
+        <dd>{meters?.metersOnRadio ? t("txp.onRadio") : meters?.swr != null ? <span className={meters.swr >= 2.5 ? "bad" : ""}>{meters.swr.toFixed(1)}</span> : unknown}</dd>
       </dl>
       {warn.map((k) => <p key={k} className="bad">{t(k)}</p>)}
     </div>

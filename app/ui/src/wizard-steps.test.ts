@@ -29,10 +29,12 @@ describe("radio setup assistant", () => {
   });
 
   it("the test transmission stops by itself when something is wrong", () => {
-    const m = { ptt: true, powerW: 5, swr: 1.2, alc: 0.3 };
+    const m = { ptt: true, powerW: 5, swr: 1.2, alc: 0.3, metersOnRadio: false };
     expect(testVerdict(m, 2000, true)).toEqual({ stop: null, warn: null });
     expect(testVerdict(m, 500, true).stop).toBeNull(); // the radio needs a moment
     expect(testVerdict({ ...m, swr: 2.5 }, 300, true).stop).toBe("swr"); // at once
+    // a radio whose SWR and ALC openft leaves to the radio (Xiegu) never stops or warns on them
+    expect(testVerdict({ ...m, swr: null, alc: null, metersOnRadio: true }, 300, true)).toEqual({ stop: null, warn: null });
     expect(testVerdict({ ...m, powerW: 40 }, 300, true).stop).toBe("tooMuch"); // at once
     expect(testVerdict({ ...m, ptt: false }, 2000, true).stop).toBe("noPtt");
     expect(testVerdict({ ...m, ptt: false }, 2000, false).stop).toBeNull(); // VOX: the radio may not say

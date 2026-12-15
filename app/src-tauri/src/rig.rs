@@ -53,7 +53,20 @@ pub enum RigEvent {
         swr: Option<f32>,
         /// 0–1.
         alc: Option<f32>,
+        /// Hamlib can't turn this radio's SWR and ALC into numbers: look at the radio.
+        meters_on_radio: bool,
     },
+}
+
+/// Radios whose SWR and ALC Hamlib misreads: its Xiegu models (X108G, X6100,
+/// G90, X5105, X6200) carry no SWR or ALC table of their own, so Hamlib reads
+/// them with the Icom ones, and a G90 showing SWR 1.0 comes out as 2.6. A wrong
+/// number would raise a false alarm or stop a test, so openft leaves both to
+/// the radio's own display.
+const METERS_NOT_READ: [u32; 5] = [3076, 3087, 3088, 3089, 3091];
+
+pub fn meters_on_radio(model: u32) -> bool {
+    METERS_NOT_READ.contains(&model)
 }
 
 /// How often the radio is read.
@@ -76,7 +89,11 @@ pub struct RigConn {
 
 /// Power, SWR and ALC as the radio reports them; a reading it refuses is
 /// remembered, so it isn't asked again on this connection.
-fn meters(rig: &mut Rig, refused: &mut Vec<&'static str>) -> Result<RigEvent, RigError> {
+fn meters(
+    rig: &mut Rig,
+    refused: &mut Vec<&'static str>,
+    meters_on_radio: bool,
+) -> Result<RigEvent, RigError> {
     let mut get = |name: &'static str| -> Result<Option<f32>, RigError> {
         if refused.contains(&name) {
             return Ok(None);
@@ -96,6 +113,7 @@ fn meters(rig: &mut Rig, refused: &mut Vec<&'static str>) -> Result<RigEvent, Ri
         power_w,
         swr,
         alc,
+        meters_on_radio,
     })
 }
 
@@ -152,8 +170,13 @@ impl RigConn {
         let rig = Arc::new(Mutex::new(rig));
         let stop = Arc::new(AtomicBool::new(false));
         let (r, s, w) = (rig.clone(), stop.clone(), watching.clone());
+        let on_radio = meters_on_radio(cfg.model);
         let thread = std::thread::spawn(move || {
-            let mut refused = Vec::new();
+            let mut refused = if on_radio {
+                vec!["SWR", "ALC"]
+            } else {
+                Vec::new()
+            };
             let mut last_read = std::time::Instant::now();
             while !s.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(50));
@@ -164,6 +187,7 @@ impl RigConn {
                     let got = meters(
                         &mut r.lock().unwrap_or_else(|e| e.into_inner()),
                         &mut refused,
+                        on_radio,
                     );
                     if let Ok(m) = got {
                         emit(m);
@@ -489,6 +513,27 @@ mod tests {
     }
 
     #[test]
+    fn a_xiegu_swr_and_alc_are_left_to_the_radio_and_never_asked() {
+        assert!(meters_on_radio(3088), "G90");
+        assert!(!meters_on_radio(3073), "IC-7300 has its own tables");
+        let mut rig = Rig::connect(&fake_rigctld()).unwrap();
+        let mut refused = vec!["SWR", "ALC"];
+        match meters(&mut rig, &mut refused, true).unwrap() {
+            RigEvent::Meters {
+                swr,
+                alc,
+                meters_on_radio,
+                ..
+            } => {
+                assert_eq!(swr, None, "the fake would answer 1.2 if asked");
+                assert_eq!(alc, None);
+                assert!(meters_on_radio);
+            }
+            e => panic!("{e:?}"),
+        }
+    }
+
+    #[test]
     fn while_watched_the_meters_are_read_and_unknown_ones_are_none() {
         let cfg = RigSettings {
             model: NET_RIGCTL,
@@ -508,6 +553,7 @@ mod tests {
             power_w: Some(48.0),
             swr: Some(1.2),
             alc: None,
+            meters_on_radio: false,
         };
         assert!(
             events.lock().unwrap().contains(&meters),
