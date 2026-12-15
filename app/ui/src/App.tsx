@@ -63,6 +63,7 @@ function loadPrefs(): Prefs {
     listMax: Number(stored("list-max", String(LIST_MAX))) || LIST_MAX,
     wholeRow: stored("whole-row", "0") === "1",
     textSize: Number(stored("text-size", "100")) || 100,
+    lockScreen: stored("lock-screen", "1") === "1",
   };
 }
 
@@ -73,6 +74,7 @@ function storePrefs(p: Prefs) {
   set("drawers-open", p.drawersOpen ? "1" : "0");
   set("list-max", String(p.listMax));
   set("whole-row", p.wholeRow ? "1" : "0"); set("text-size", String(p.textSize));
+  set("lock-screen", p.lockScreen ? "1" : "0");
 }
 
 const initialPrefs = loadPrefs();
@@ -471,10 +473,12 @@ export function App() {
       setQso(null);
     });
   };
-  const locked = locks(qso, !!onAir || tuneUntil !== null);
+  const running = locks(qso, !!onAir || tuneUntil !== null);
+  // while one runs, the screen turns clicks down, unless the person chose to keep it free
+  const locked = prefs.lockScreen && running;
   const lockedRef = useRef(locked);
   // the TX light and the step in progress blink only while a contact or anything on the air runs
-  useEffect(() => (locked ? startBlink(document.documentElement, window.matchMedia("(prefers-reduced-motion: reduce)").matches) : undefined), [locked]);
+  useEffect(() => (running ? startBlink(document.documentElement, window.matchMedia("(prefers-reduced-motion: reduce)").matches) : undefined), [running]);
   lockedRef.current = locked;
   // a click that the lock turned down says why, for a few seconds, where the contact steps are
   const [nudged, setNudged] = useState(false);

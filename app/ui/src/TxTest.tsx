@@ -179,8 +179,8 @@ export function TxTest({ d, onPassed, goTo }: { d: Draft; onPassed: (ok: boolean
           </div>
           <dl className="meters">
             <dt>{t("txp.power")}</dt><dd>{meters?.powerW != null ? `${meters.powerW.toFixed(0)} W` : t("txp.unknown")}</dd>
-            <dt>ALC</dt><dd>{meters?.alc != null ? `${Math.round(meters.alc * 100)}%` : t("txp.unknown")}</dd>
-            <dt>SWR</dt><dd>{meters?.swr != null ? meters.swr.toFixed(1) : t("txp.unknown")}</dd>
+            <dt>ALC</dt><dd>{meters?.metersOnRadio ? t("txp.onRadio") : meters?.alc != null ? `${Math.round(meters.alc * 100)}%` : t("txp.unknown")}</dd>
+            <dt>SWR</dt><dd>{meters?.metersOnRadio ? t("txp.onRadio") : meters?.swr != null ? meters.swr.toFixed(1) : t("txp.unknown")}</dd>
           </dl>
           {warn && <p className="warn">{t("txp.alc")}</p>}
         </>
