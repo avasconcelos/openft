@@ -16,10 +16,13 @@ interface BarProps {
   onStop: () => void;
   /** A click was turned down while a contact runs: say how to change station or frequency. */
   nudge: boolean;
+  /** First station waiting in the answer queue, offered when nothing runs. */
+  queued: string | null;
+  onNext: () => void;
 }
 
 /** Footer: what the station is doing, the contact steps, and Call/Stop. */
-export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, nudge }: BarProps) {
+export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, nudge, queued, onNext }: BarProps) {
   const active = !!qso && !qso.done;
   const state = active
     ? qso.dx ? t("qso.with", { dx: qso.dx }) : t("qso.cq")
@@ -46,7 +49,7 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
             )}
           </>
         ) : (
-          <div className={`nextmsg${nudge ? " locked" : ""}`}><small>{nudge ? t("qso.locked") : warning ?? t("qso.hint")}</small></div>
+          <div className={`nextmsg${nudge ? " locked" : ""}`}><small>{nudge ? t("qso.locked") : warning ?? (queued ? t("queue.next", { dx: queued }) : t("qso.hint"))}</small></div>
         )}
       </div>
       <div className="acts">
@@ -54,7 +57,8 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
           <button className="btn stop" onClick={onStop}>{t("qso.stop")}</button>
         ) : (
           <>
-            <button className="btn go" onClick={onCq} disabled={!canCq} title={canCq ? "" : warning ?? ""}>{t("qso.callCq")}</button>
+            {queued && <button className="btn go" onClick={onNext} disabled={!canCq} title={canCq ? "" : warning ?? ""}>{t("queue.call", { dx: queued })}</button>}
+            <button className={`btn ${queued ? "plain" : "go"}`} onClick={onCq} disabled={!canCq} title={canCq ? "" : warning ?? ""}>{t("qso.callCq")}</button>
           </>
         )}
       </div>

@@ -18,6 +18,9 @@ import { startBlink } from "./blink";
 import { menuItem } from "./update-state";
 import { radioName, SettingsScreen, usable, type Prefs, type Tab, pskText, pskValue, omlogText, NO_OMLOG } from "./Settings";
 import { HzField, OutputDrawer, TxBar } from "./Tx";
+import { QueueList } from "./QueueList";
+import { updateQueue, withoutCall, type QueueMode, type Waiting } from "./answer-queue";
+import { demoQueue } from "./queue-demo";
 import { hideTip, showText, showTip, TipLayer } from "./Tip";
 import { Waterfall } from "./Waterfall";
 import { applyTextSize, applyTheme, applyWholeRow } from "./look";
@@ -61,6 +64,7 @@ function loadPrefs(): Prefs {
     worked: stored("worked-scope", "band") as WorkedScope,
     drawersOpen: stored("drawers-open", "1") === "1",
     listMax: Number(stored("list-max", String(LIST_MAX))) || LIST_MAX,
+    queue: stored("answer-queue", "off") as QueueMode,
     wholeRow: stored("whole-row", "0") === "1",
     textSize: Number(stored("text-size", "100")) || 100,
   };
@@ -72,6 +76,7 @@ function storePrefs(p: Prefs) {
   set("advanced", p.advanced ? "1" : "0"); set("wait-73", p.wait73 ? "1" : "0"); set("hold-tx", p.holdTx ? "1" : "0");
   set("drawers-open", p.drawersOpen ? "1" : "0");
   set("list-max", String(p.listMax));
+  set("answer-queue", p.queue);
   set("whole-row", p.wholeRow ? "1" : "0"); set("text-size", String(p.textSize));
 }
 
@@ -81,7 +86,7 @@ setLang(initialPrefs.lang);
 export function App() {
   const [settings, setSettings] = useState<api.Settings | null>(null);
   const [prefs, setPrefs] = useState(initialPrefs);
-  const { theme, colors, advanced, wait73, policy, holdTx } = prefs;
+  const { theme, colors, advanced, wait73, policy, holdTx, queue: queueMode } = prefs;
   // RX and TX start open unless the person chose otherwise in Settings
   const [drawer, setDrawer] = useState(initialPrefs.drawersOpen);
   const [level, setLevel] = useState<number | null>(null);
@@ -137,6 +142,13 @@ export function App() {
   wait73Ref.current = wait73;
   const qsoRef = useRef<Qso | null>(null);
   qsoRef.current = qso;
+  // stations that called while we were busy (Settings: answer queue)
+  const [queue, setQueue] = useState<Waiting[]>([]);
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const lastDoneRef = useRef<string | null>(null);
+  const demoRef = useRef(false);
+  useEffect(() => { if (queueMode === "off") setQueue([]); }, [queueMode]);
   const txSlots = useRef<number[]>([]);
   const onAirRef = useRef<string | null>(null);
   onAirRef.current = onAir;
@@ -181,9 +193,17 @@ export function App() {
   };
   // a contact ended: stop, and log it when reports went both ways
   const finish = (q: Qso) => {
-    api.txHalt();
     setLastDone(q.dx);
-    setQso(null);
+    lastDoneRef.current = q.dx;
+    // "go on by itself": the next one waiting is answered at once, on the same frequency, without stopping
+    const after = prefs.queue === "auto" && !demoRef.current ? nextFromQueue(q.dx) : null;
+    if (after) {
+      setRxHz(Math.round(after.heard.freq));
+      startTx({ ...after.qso, freq: q.freq });
+    } else {
+      api.txHalt();
+      setQso(null);
+    }
     if (!q.dx || !q.rcvd || !settings) return;
     const now = Date.now();
     api.logContact({
@@ -405,6 +425,18 @@ export function App() {
   }, []);
 
   const myCall = settings?.callsign ?? "";
+  // while developing, Ctrl+Shift+F fills the queue with made-up callers to see it; then "Call" only moves the line on
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey && e.shiftKey && e.code === "KeyF")) return;
+      e.preventDefault();
+      demoRef.current = true;
+      setQueue(demoQueue(myCall || "PY4KS", Date.now()));
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [myCall]);
   const [psk, setPsk] = useState<api.PskStatus | null>(null);
   const [omlog, setOmlog] = useState<api.OmlogStatus | null>(null);
   const om = settings?.omlog?.enabled ? omlogText(omlog, settings.omlog ?? NO_OMLOG) : null;
@@ -436,17 +468,19 @@ export function App() {
   useEffect(() => {
     const q = qsoRef.current;
     const last = history.at(-1);
-    if (!q || q.done || !last) return;
+    if (!last) return;
     const heard = last.decodes.map((d) => ({ ...d, slotMs: last.startMs }));
     // someone answered our CQ: take them up if the policy says so (same frequency and period)
-    const picked = pickAnswer(q, heard, me, policy);
+    const picked = q && !q.done ? pickAnswer(q, heard, me, policy) : null;
     const answered = picked ? replyTo(picked, me) : null;
-    const next = answered && !answered.done ? { ...answered, freq: q.freq, even: q.even, startMs: Date.now() } : advance(q, heard, me);
-    if (next === q) return;
+    const next = !q || q.done ? q : answered && !answered.done ? { ...answered, freq: q.freq, even: q.even, startMs: Date.now() } : advance(q, heard, me);
+    // whoever else calls waits in line; the one in contact and the one just worked don't
+    if (queueMode !== "off") setQueue((w) => updateQueue(w, heard, me, [next?.dx ?? null, lastDoneRef.current], last.startMs));
+    if (!q || !next || q.done || next === q) return;
     setQso(next);
     if (next.done) finishRef.current(next);
     else if (next.step !== "wait73") api.txUpdate(message(next, me));
-  }, [history, me, policy]);
+  }, [history, me, policy, queueMode]);
 
   useEffect(() => {
     if (onAirSince === null) return;
@@ -511,6 +545,31 @@ export function App() {
     if (!holdTx) setTxHz(freq);
     setRxHz(Math.round(r.freq)); // listen to it, wherever we send
     startTx({ ...q, freq });
+  };
+  /** The first one waiting who can still be answered, taken out of the queue. */
+  const nextFromQueue = (skip: string | null) => {
+    for (const w of queueRef.current) {
+      if (w.call === skip) continue;
+      const q = replyTo(w.heard, me, mode);
+      setQueue((l) => withoutCall(l, w.call));
+      if (q && !q.done) return { qso: { ...q, startMs: Date.now() }, heard: w.heard };
+    }
+    return null;
+  };
+  const callNext = () => {
+    if (demoRef.current) {
+      // made-up stations: nothing goes on the air
+      const first = queueRef.current[0];
+      if (first) setQueue((l) => withoutCall(l, first.call));
+      setLastDone(first?.call ?? null);
+      if (queueRef.current.length <= 1) demoRef.current = false;
+      return;
+    }
+    const after = nextFromQueue(null);
+    if (!after) return;
+    setSelected(after.qso.dx);
+    setRxHz(Math.round(after.heard.freq));
+    startTx({ ...after.qso, freq: txHz });
   };
   stopRef.current = () => stopTx();
   const stopTx = () => {
@@ -733,8 +792,10 @@ export function App() {
           output={outputNames[active?.output ?? ""] ?? active?.output ?? ""} power={power}
           tuneLeft={tuneUntil !== null ? Math.max(0, Math.ceil((tuneUntil - clockNow) / 1000)) : null} />
       )}
+      {queue.length > 0 && <QueueList queue={queue} myGrid={me.grid} onRemove={(call) => setQueue((l) => withoutCall(l, call))} />}
       <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone}
-        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} nudge={nudged} />
+        warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} nudge={nudged}
+        queued={queue[0]?.call ?? null} onNext={callNext} />
 
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}

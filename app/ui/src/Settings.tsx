@@ -11,6 +11,7 @@ import { Menu, Select, type Opt } from "./Menu";
 import { NO_RIG, RigFields } from "./Rig";
 import { PALETTES } from "./waterfall-math";
 import { hideTip, showText } from "./Tip";
+import type { QueueMode } from "./answer-queue";
 import { WorkedLabel } from "./WorkedLabel";
 import { applyTextSize, applyTheme } from "./look";
 import { indexLog, workedState, workedTip, type WorkedScope } from "./worked";
@@ -32,6 +33,8 @@ export interface Prefs {
   drawersOpen: boolean;
   /** Messages kept in the band list. */
   listMax: number;
+  /** Stations that call while we are busy: ignored, offered one click at a time, or answered by themselves. */
+  queue: QueueMode;
   /** The log's mark (new country…) on the whole row, with its name, not only a stripe. */
   wholeRow: boolean;
   /** Text size, in percent (TEXT_SIZES). */
@@ -331,6 +334,12 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
               </div>
               <label className="check"><input type="checkbox" checked={prefs.wholeRow} onChange={(e) => setPrefs({ ...prefs, wholeRow: e.target.checked })} /> {t("set.wholeRow")}</label>
               <small>{t("set.wholeRowHint")}</small>
+              <div className="field">{t("set.queue")}
+                <div className="seg" role="group" aria-label={t("set.queue")}>
+                  {(["off", "click", "auto"] as const).map((m) => <button key={m} type="button" aria-pressed={prefs.queue === m} onClick={() => setPrefs({ ...prefs, queue: m })}>{t(`set.queue.${m}`)}</button>)}
+                </div>
+                <small>{t(`set.queueHint.${prefs.queue}`)}</small>
+              </div>
               <label className="check"><input type="checkbox" checked={prefs.holdTx} onChange={(e) => setPrefs({ ...prefs, holdTx: e.target.checked })} /> {t("set.hold")}</label>
               <small>{t("set.holdHint")}</small>
             </section>
