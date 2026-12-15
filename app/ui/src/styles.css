@@ -664,3 +664,20 @@ main.locked .pane .row:hover { background:none; }
 :root[data-whole-row] main .row:is(.w-country, .w-call, .w-band), .worked-preview.whole .row:is(.w-country, .w-call, .w-band) { border-color:var(--mark); background:color-mix(in srgb, var(--mark) 9%, transparent); }
 :root[data-whole-row] main .row:is(.w-country, .w-call, .w-band):hover { background:color-mix(in srgb, var(--mark) 16%, transparent); }
 :root[data-whole-row] main .row::before, .worked-preview.whole .row::before { display:none; }
+
+/* who waits for us (answer queue): centred on a strip just above the TX bar,
+   in the page's flow, so it never covers the lists or the TX panel */
+.queue { display:flex; justify-content:center; padding:6px 14px; background:var(--surface); border-top:1px solid var(--line); }
+.queue .box { width:max-content; }
+.queue header { display:flex; align-items:center; gap:8px; padding:0 8px 4px; }
+.queue h3 { margin:0; font-size:14px; font-weight:700; }
+.queue ol { margin:0; padding:0; list-style:none; display:grid; gap:2px; }
+/* each row laid out like the band list's rows (flag, call over country and grid, dB), one block, so the next one is tinted whole */
+.queue li { display:grid; grid-template-columns:22px minmax(96px,124px) 7ch 9ch 6em 22px; column-gap:10px; align-items:center; padding:2px 4px 2px 8px; border-radius:7px; }
+.queue li:first-child { background:color-mix(in srgb, var(--accent) 14%, transparent); }
+.queue li:first-child .call .c { color:var(--accent); }
+.queue li .db { font-weight:700; font-size:12px; text-align:right; }
+.queue li .km { font-size:12px; text-align:right; color:var(--muted); }
+.queue li .ago { font-size:12px; color:var(--muted); }
+.queue li .x { width:22px; height:22px; padding:0; border:0; border-radius:6px; background:none; color:var(--muted); font-size:16px; line-height:1; cursor:pointer; }
+.queue li .x:hover { color:var(--me); background:color-mix(in srgb, var(--me) 14%, transparent); }
