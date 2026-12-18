@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSlot, capRows, MAX_SLOTS, visible, withoutOwnTx, sentAtRx, withSent, type Slot } from "./history";
+import { addSlot, atRx, capRows, MAX_SLOTS, visible, withoutOwnTx, sentAtRx, withSent, type Slot } from "./history";
 
 const slot = (label: string, msgs: [string, number][]): Slot => ({
   label,
@@ -25,6 +25,12 @@ describe("history", () => {
   it("near the Rx frequency only, even a call to me elsewhere", () => {
     const h = [slot("1", [["CQ K1ABC FN42", 900], ["PY4KS W1SD FN42", 2400], ["W1SD PS8RV GI84", 1530]])];
     expect(visible(h, "rx", "PY4KS", 1500).flatMap((s) => s.rows.map((r) => r.info.call))).toEqual(["PS8RV"]);
+  });
+  it("the partner of the contact shows at the Rx frequency wherever it answers; others calling elsewhere do not", () => {
+    const h = [slot("1", [["PY4KS ON5LM -06", 1800], ["PY4KS W1SD FN42", 2400], ["ON5LM K1ABC R-10", 1830], ["CQ PS8RV GI84", 1030]])];
+    const calls = (partner: string | null) => atRx(h, "PY4KS", 1025, partner).flatMap((s) => s.rows.map((r) => r.message));
+    expect(calls("ON5LM")).toEqual(["PY4KS ON5LM -06", "CQ PS8RV GI84"]);
+    expect(calls(null)).toEqual(["CQ PS8RV GI84"]);
   });
 });
 

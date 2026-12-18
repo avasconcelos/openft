@@ -87,6 +87,9 @@ export function pskValue(psk: api.PskStatus | null, s: Pick<api.Settings, "calls
 }
 
 export const NO_OMLOG: api.OmlogSettings = { enabled: false, url: "", key: "" };
+/** A development build talks to an om-logger on this computer unless told otherwise, so tests never reach the real one. */
+const DEV_OMLOG = "http://localhost:8080/api";
+const isLocal = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url.trim());
 
 /** The om-logger line, its short value for the status list, and how its light shows. */
 export function omlogText(st: api.OmlogStatus | null, cfg: api.OmlogSettings): { text: string; value: string; state: "ok" | "wait" | "warn" | "bad" } {
@@ -116,7 +119,7 @@ interface Props {
 
 export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: startTab, firstRun, onSave, onKeep, onCancel }: Props) {
   const [s, setS] = useState<api.Settings>(() =>
-    initial.radios.length ? initial : { ...initial, radios: [{ id: "1", name: "", input: "", output: "", rig: NO_RIG }], active: "1", share: initial.share ?? { targets: [], acceptReplies: false }, psk: initial.psk ?? { enabled: true } });
+    initial.radios.length ? initial : { ...initial, share: initial.share ?? { targets: [], acceptReplies: false }, psk: initial.psk ?? { enabled: true } });
   // what is saved, to tell whether closing would lose changes
   const [base, setBase] = useState(() => s);
   const om = s.omlog ?? NO_OMLOG;
@@ -171,20 +174,6 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
     return () => window.removeEventListener("keydown", esc);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // a new radio starts on the first sound card, sending back to the same card
-  useEffect(() => {
-    if (!inputs || !outputs) return;
-    setS((cur) => ({
-      ...cur,
-      radios: cur.radios.map((r) => {
-        if (r.input) return r;
-        const input = inputs[0]?.id ?? "";
-        const output = r.output || (outputs.find((o) => o.id === input.replace("alsa_input", "alsa_output")) ?? outputs[0])?.id || "";
-        return { ...r, input, output };
-      }),
-    }));
-  }, [inputs, outputs, s.radios.length]);
-
   const radio = s.radios.find((r) => r.id === editing) ?? s.radios[0];
   const setRadio = (patch: Partial<api.Radio>) => setS({ ...s, radios: s.radios.map((r) => (r.id === radio.id ? { ...r, ...patch } : r)) });
   /** A device as the lists show it: its own name, and the radio using it in brackets. */
@@ -199,7 +188,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
   const add = (from?: api.Radio) => {
     const id = newId();
     const r: api.Radio = from ? { ...from, id, name: t("set.radio.copy", { name: radioName(from, s.radios.indexOf(from)) }) } : { id, name: "", input: "", output: "", rig: NO_RIG };
-    setS({ ...s, radios: [...s.radios, r] });
+    setS({ ...s, radios: [...s.radios, r], active: s.active || id });
     setEditing(id);
   };
   const [wizard, setWizard] = useState(false);
@@ -226,8 +215,8 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
   };
   const remove = () => {
     const rest = s.radios.filter((r) => r.id !== radio.id);
-    setS({ ...s, radios: rest, active: s.active === radio.id ? rest[0].id : s.active });
-    setEditing(rest[0].id);
+    setS({ ...s, radios: rest, active: s.active === radio.id ? rest[0]?.id ?? "" : s.active });
+    setEditing(rest[0]?.id);
   };
 
   const setShare = (share: api.ShareSettings) => setS({ ...s, share });
@@ -244,7 +233,11 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
   const ready = !!call && usable(s);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ready) return setError(!call ? t("set.callHint") : t("set.needRadio"));
+    // the button is always there: it says what is missing and opens where to fill it in
+    if (!ready) {
+      setTab(!call ? "station" : "radios");
+      return setError(!call ? t("set.needCall") : s.radios.length ? t("set.needRadio") : t("set.needAnyRadio"));
+    }
     try {
       await onSave({ ...s, callsign: call.toUpperCase(), grid: s.grid.trim().toUpperCase() }, prefs);
     } catch (err) {
@@ -287,6 +280,19 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
               <label>{t("set.grid")}<input className="mono" value={s.grid} onChange={(e) => setS({ ...s, grid: e.target.value })} placeholder="GG66" pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?" title={t("set.gridHint")} /><small>{t("set.gridHint")}</small></label>
             </section>
           )}
+          {tab === "radios" && !radio && (
+            <section>
+              {wizard && (
+                <Wizard radios={s.radios} onDone={fromWizard}
+                  onManual={() => { setWizard(false); add(); }} onClose={() => setWizard(false)} />
+              )}
+              <p className="muted">{t("set.radio.none")}</p>
+              <div className="row-acts">
+                <button type="button" className="btn go" onClick={() => setWizard(true)}>{t("set.radio.add")}</button>
+                <button type="button" className="btn plain" onClick={() => add()}>{t("wz.manual")}</button>
+              </div>
+            </section>
+          )}
           {tab === "radios" && radio && (
             <section>
               {wizard && (
@@ -314,7 +320,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                 label={(p) => device("cat", p.path, p.name)} />
               <div className="row-acts">
                 <button type="button" className="btn plain" onClick={() => add(radio)}>{t("set.radio.duplicate")}</button>
-                <button type="button" className="btn plain" onClick={remove} disabled={s.radios.length < 2}>{t("set.radio.delete")}</button>
+                <button type="button" className="btn plain" onClick={remove}>{t("set.radio.delete")}</button>
               </div>
             </section>
           )}
@@ -377,7 +383,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
               </div>
               <div className="psk-box om-box">
                 <h3>om-logger</h3>
-                {ingestion && (om.url !== ingestion.url || om.key !== ingestion.key) && (
+                {!import.meta.env.DEV && ingestion && (om.url !== ingestion.url || om.key !== ingestion.key) && (
                   <div className="wsjtx-offer">
                     <div>
                       <b>{t("set.om.found")}</b>
@@ -388,7 +394,8 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                     </div>
                   </div>
                 )}
-                <label className="check"><input type="checkbox" checked={om.enabled} onChange={(e) => setOm({ enabled: e.target.checked })} /> {t("set.om.on")}</label>
+                <label className="check"><input type="checkbox" checked={om.enabled} onChange={(e) => setOm({ enabled: e.target.checked, url: om.url || (import.meta.env.DEV ? DEV_OMLOG : "") })} /> {t("set.om.on")}</label>
+                {import.meta.env.DEV && <small className={isLocal(om.url) || !om.url ? "" : "warn"}>{t("set.om.dev", { url: DEV_OMLOG })}{om.url && !isLocal(om.url) ? ` ${t("set.om.devFar")}` : ""}</small>}
                 {om.enabled && <>
                   <label className="field">{t("set.om.url")}
                     <input className="mono" value={om.url} placeholder="https://…/api" spellCheck={false} onChange={(e) => setOm({ url: e.target.value.trim() })} />
@@ -447,7 +454,7 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
         <span className="spacer" />
         {error && <span className="err">{error}</span>}
         {!firstRun && <button type="button" className="btn plain" onClick={close}>{t("set.cancel")}</button>}
-        <button className="btn go" disabled={!ready}>{firstRun ? t("set.start") : t("set.save")}</button>
+        <button className="btn go">{firstRun ? t("set.start") : t("set.save")}</button>
       </footer>
       {shown && <ReportBox text={shown.text} path={shown.path} onClose={() => setShown(null)} />}
     </form>

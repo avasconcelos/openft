@@ -681,3 +681,4 @@ main.locked .pane .row:hover { background:none; }
 .queue li .ago { font-size:12px; color:var(--muted); }
 .queue li .x { width:22px; height:22px; padding:0; border:0; border-radius:6px; background:none; color:var(--muted); font-size:16px; line-height:1; cursor:pointer; }
 .queue li .x:hover { color:var(--me); background:color-mix(in srgb, var(--me) 14%, transparent); }
+.settings small.warn { color:var(--new); }

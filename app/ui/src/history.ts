@@ -76,6 +76,20 @@ export function visible(history: Slot[], filter: Filter, myCall: string, rxHz = 
     .filter((s) => s.rows.length > 0);
 }
 
+/**
+ * What the Rx frequency list shows: what was heard near it, and what the
+ * station we are in contact with (or just worked) sent us from anywhere.
+ * A partner answering off our frequency still shows, or the contact moves on
+ * with only our side on screen.
+ */
+export function atRx(history: Slot[], myCall: string, rxHz: number, partner: string | null): ShownSlot[] {
+  const near = (r: Row) => Math.abs(r.freq - rxHz) <= RX_WINDOW_HZ;
+  const fromPartner = (r: Row) => !!partner && !!myCall && r.info.call === partner && r.info.to === myCall;
+  return visible(history, "all", myCall)
+    .map((s) => ({ ...s, rows: s.rows.filter((r) => near(r) || fromPartner(r)) }))
+    .filter((s) => s.rows.length > 0);
+}
+
 /** Drops the decodes of a slot we transmitted in: we only hear ourselves then. */
 export function withoutOwnTx(slot: Slot, txSlotsMs: number[]): Slot {
   return txSlotsMs.includes(slot.startMs) ? { ...slot, decodes: [] } : slot;
