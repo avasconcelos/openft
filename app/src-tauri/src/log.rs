@@ -17,7 +17,11 @@ pub struct Contact {
     pub band: String,
     /// Radio frequency (dial + audio), Hz.
     pub freq_hz: f64,
+    /// ADIF MODE: "MFSK" for an FT4 contact, see [`Contact::effective_mode`].
     pub mode: String,
+    /// ADIF SUBMODE: "FT4" for an FT4 contact.
+    #[serde(default)]
+    pub submode: Option<String>,
     pub rst_sent: String,
     pub rst_rcvd: String,
     /// Start and end, ms since the Unix epoch (UTC).
@@ -36,11 +40,28 @@ pub struct Contact {
     pub extra: Vec<(String, String)>,
 }
 
+impl Contact {
+    /// The mode people know the contact by (FT4, not MFSK). Every comparison
+    /// uses it, so a log written before the ADIF pair still matches.
+    pub fn effective_mode(&self) -> String {
+        openft_core::effective_mode(&self.mode, self.submode.as_deref())
+    }
+
+    /// Mode and submode as the ADIF table wants them (FT4 -> MFSK + FT4).
+    pub fn normalized(mut self) -> Self {
+        let m = openft_core::normalize_adif_mode(&self.mode, self.submode.as_deref());
+        self.mode = m.mode;
+        self.submode = m.submode;
+        self
+    }
+}
+
 /// ADIF fields openft reads into [`Contact`]; the rest go to `extra`.
-const KNOWN: [&str; 14] = [
+const KNOWN: [&str; 15] = [
     "CALL",
     "GRIDSQUARE",
     "MODE",
+    "SUBMODE",
     "RST_SENT",
     "RST_RCVD",
     "QSO_DATE",
@@ -54,7 +75,24 @@ const KNOWN: [&str; 14] = [
     "COUNTRY",
 ];
 
-const HEADER: &str = "openft contact log\n<ADIF_VER:5>3.1.4\n<PROGRAMID:6>openft\n<EOH>\n";
+/// The ADIF header, with the version of the mode table openft writes by.
+pub fn header() -> String {
+    let v = openft_core::adif_version();
+    format!(
+        "openft contact log\n<ADIF_VER:{}>{v}\n<PROGRAMID:6>openft\n<EOH>\n",
+        v.len()
+    )
+}
+
+/// The ADIF_VER a log file says it was written with.
+fn file_version(text: &str) -> Option<String> {
+    let head = &text[..text.to_ascii_uppercase().find("<EOH>")?];
+    let at = head.to_ascii_uppercase().find("<ADIF_VER:")?;
+    let rest = &head[at + 10..];
+    let close = rest.find('>')?;
+    let len: usize = rest[..close].parse().ok()?;
+    Some(rest[close + 1..].chars().take(len).collect())
+}
 
 /// Days since 1970-01-01 to (year, month, day). Howard Hinnant's algorithm.
 fn civil(days: i64) -> (i64, u32, u32) {
@@ -110,7 +148,9 @@ pub fn to_adif(c: &Contact) -> String {
     let mut r = String::new();
     field(&mut r, "CALL", &c.call);
     field(&mut r, "GRIDSQUARE", c.grid.as_deref().unwrap_or(""));
-    field(&mut r, "MODE", &c.mode);
+    let m = openft_core::normalize_adif_mode(&c.mode, c.submode.as_deref());
+    field(&mut r, "MODE", &m.mode);
+    field(&mut r, "SUBMODE", m.submode.as_deref().unwrap_or(""));
     field(&mut r, "RST_SENT", &c.rst_sent);
     field(&mut r, "RST_RCVD", &c.rst_rcvd);
     field(&mut r, "QSO_DATE", &qso_date);
@@ -199,6 +239,7 @@ pub fn parse_checked(text: &str) -> (Vec<Contact>, Vec<Problem>) {
                     .and_then(|f| f.parse::<f64>().ok())
                     .map_or(0.0, |f| f * 1e6),
                 mode: get("MODE").unwrap_or_default(),
+                submode: get("SUBMODE"),
                 rst_sent: get("RST_SENT").unwrap_or_default(),
                 rst_rcvd: get("RST_RCVD").unwrap_or_default(),
                 start_ms,
@@ -215,6 +256,7 @@ pub fn parse_checked(text: &str) -> (Vec<Contact>, Vec<Problem>) {
                 call,
             })
         })
+        .map(Contact::normalized)
         .collect();
     (contacts, problems)
 }
@@ -227,7 +269,7 @@ pub fn append(path: &Path, c: &Contact) -> std::io::Result<()> {
     let new = !path.exists();
     let mut f = OpenOptions::new().create(true).append(true).open(path)?;
     if new {
-        f.write_all(HEADER.as_bytes())?;
+        f.write_all(header().as_bytes())?;
     }
     f.write_all(to_adif(c).as_bytes())
 }
@@ -238,7 +280,7 @@ pub fn with_country(mut c: Contact) -> Contact {
     let country = openft_core::country_of(&c.call);
     c.country = country.map(|x| x.name.clone());
     c.flag = country.and_then(|x| x.flag.clone());
-    c
+    c.normalized()
 }
 
 /// Replaces the log at `path` with `contacts`. The old log is kept as
@@ -248,7 +290,7 @@ pub fn write_all(path: &Path, contacts: &[Contact]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut text = HEADER.to_string();
+    let mut text = header();
     for c in contacts {
         text.push_str(&to_adif(c));
     }
@@ -290,7 +332,7 @@ fn key(c: &Contact) -> (String, String, String, i64) {
     (
         c.call.clone(),
         c.band.clone(),
-        c.mode.to_uppercase(),
+        c.effective_mode(),
         c.start_ms.div_euclid(60_000),
     )
 }
@@ -342,7 +384,7 @@ pub fn import(path: &Path, adif: &str) -> std::io::Result<ImportReport> {
 
 /// Writes `contacts` as a new ADIF file at `path` (an export).
 pub fn export(path: &Path, contacts: &[Contact]) -> std::io::Result<()> {
-    let mut text = HEADER.to_string();
+    let mut text = header();
     for c in contacts {
         text.push_str(&to_adif(c));
     }
@@ -364,6 +406,27 @@ pub fn clear(path: &Path, now_ms: i64) -> std::io::Result<Option<std::path::Path
 }
 
 /// Every contact in the log at `path` (none if there is no log yet).
+/// Rewrites the log when it was written with another ADIF table (or before
+/// openft wrote MODE/SUBMODE pairs), so the file itself follows the table.
+/// Returns whether it rewrote. The old log stays as `log.adi.bak`.
+pub fn upgrade(path: &Path) -> std::io::Result<bool> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if file_version(&text).as_deref() == Some(openft_core::adif_version()) {
+        return Ok(false);
+    }
+    let (contacts, problems) = parse_checked(&text);
+    // a record openft cannot read would be dropped by the rewrite: keep the file
+    if !problems.is_empty() {
+        return Ok(false);
+    }
+    write_all(path, &contacts)?;
+    Ok(true)
+}
+
 pub fn read(path: &Path) -> std::io::Result<Vec<Contact>> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(parse(&text)),
@@ -383,6 +446,7 @@ mod tests {
             band: "20m".into(),
             freq_hz: 14_075_512.0,
             mode: "FT8".into(),
+            submode: None,
             rst_sent: "-07".into(),
             rst_rcvd: "+02".into(),
             start_ms: 1_765_000_005_000, // 2025-12-06 05:46:45 UTC
@@ -399,6 +463,88 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("openft-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("log.adi")
+    }
+
+    #[test]
+    fn ft4_is_written_as_the_adif_pair() {
+        let mut c = contact();
+        c.mode = "FT4".into();
+        let r = to_adif(&c);
+        assert!(r.contains("<MODE:4>MFSK <SUBMODE:3>FT4 "), "{r}");
+        assert!(header().contains("<ADIF_VER:5>3.1.8"));
+        let back = parse(&format!("{}{r}", header()));
+        assert_eq!(
+            (back[0].mode.as_str(), back[0].submode.as_deref()),
+            ("MFSK", Some("FT4"))
+        );
+        assert_eq!(back[0].effective_mode(), "FT4");
+        assert!(back[0].extra.is_empty(), "SUBMODE is not an extra field");
+    }
+
+    #[test]
+    fn old_modes_are_read_as_the_pair() {
+        let text =
+            "<EOH>\n<CALL:5>K1ABC <QSO_DATE:8>20251206 <TIME_ON:4>0546 <MODE:5>PSK31 <EOR>\n\
+                    <CALL:5>K1ABC <QSO_DATE:8>20251206 <TIME_ON:4>0547 <MODE:7>NEWMODE <EOR>";
+        let log = parse(text);
+        assert_eq!(
+            (log[0].mode.as_str(), log[0].submode.as_deref()),
+            ("PSK", Some("PSK31"))
+        );
+        assert_eq!(
+            (log[1].mode.as_str(), log[1].submode.as_deref()),
+            ("NEWMODE", None)
+        );
+    }
+
+    #[test]
+    fn an_ft4_contact_logged_before_matches_one_imported_as_mfsk() {
+        let path = temp_log("ft4-dupe");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // how openft 0.3 wrote it
+        std::fs::write(
+            &path,
+            "openft contact log\n<ADIF_VER:5>3.1.4\n<PROGRAMID:6>openft\n<EOH>\n\
+             <CALL:5>K1ABC <QSO_DATE:8>20251206 <TIME_ON:6>054645 <BAND:3>20m <MODE:3>FT4 <EOR>\n",
+        )
+        .unwrap();
+        let other = "<EOH>\n<CALL:5>K1ABC <QSO_DATE:8>20251206 <TIME_ON:4>0546 <BAND:3>20m \
+                     <MODE:4>MFSK <SUBMODE:3>FT4 <EOR>";
+        let r = import(&path, other).unwrap();
+        assert_eq!((r.added.len(), r.duplicates), (0, 1));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn upgrade_rewrites_a_log_from_another_table_once() {
+        let path = temp_log("upgrade");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = "openft contact log\n<ADIF_VER:5>3.1.4\n<PROGRAMID:6>openft\n<EOH>\n\
+                   <CALL:5>K1ABC <QSO_DATE:8>20251206 <TIME_ON:6>054645 <BAND:3>20m <MODE:3>FT4 <COMMENT:2>hi <EOR>\n";
+        std::fs::write(&path, old).unwrap();
+        assert!(upgrade(&path).unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("<ADIF_VER:5>3.1.8"), "{text}");
+        assert!(text.contains("<MODE:4>MFSK <SUBMODE:3>FT4 "), "{text}");
+        assert!(text.contains("<COMMENT:2>hi"), "{text}");
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("adi.bak")).unwrap(),
+            old
+        );
+        assert!(!upgrade(&path).unwrap(), "already on this table");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn upgrade_leaves_a_log_it_cannot_read_whole() {
+        let path = temp_log("upgrade-broken");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = "<ADIF_VER:5>3.1.4 <EOH>\n<QSO_DATE:8>20251206 <MODE:3>FT4 <EOR>\n";
+        std::fs::write(&path, old).unwrap();
+        assert!(!upgrade(&path).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        assert!(!upgrade(&temp_log("upgrade-none")).unwrap(), "no log yet");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

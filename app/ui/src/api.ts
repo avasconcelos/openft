@@ -150,7 +150,10 @@ export interface Contact {
   grid: string | null;
   band: string;
   freqHz: number;
+  /** ADIF MODE: "MFSK" for FT4. Show and compare {@link modeOf} instead. */
   mode: string;
+  /** ADIF SUBMODE: "FT4" for FT4. */
+  submode?: string | null;
   rstSent: string;
   rstRcvd: string;
   startMs: number;
@@ -160,6 +163,8 @@ export interface Contact {
   country?: string | null;
   flag?: string | null;
 }
+/** The mode people know a contact by: the submode (FT4) when there is one, else the mode. */
+export const modeOf = (c: Pick<Contact, "mode" | "submode">) => (c.submode?.trim() || c.mode).trim().toUpperCase();
 export const logContact = (contact: Contact) => invoke<Contact>("log_contact", { contact });
 export const getLog = () => invoke<Contact[]>("get_log");
 /** Copies the log to `path`; resolves to the number of contacts. */

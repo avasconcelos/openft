@@ -5,7 +5,7 @@ import { signalHz } from "./waterfall-math";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
 import { countryName } from "./country";
 import { parse } from "./message";
-import { addSlot, LIST_MAX, sentAtRx, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
+import { addSlot, atRx, LIST_MAX, sentAtRx, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
 import { locale, setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
 import { Health } from "./Health";
@@ -454,9 +454,10 @@ export function App() {
   // what was heard at the Rx frequency, from the band history: a new frequency shows at once what went on there
   // only that frequency: what we sent goes along when it was sent there or to a station heard there
   const mine = useMemo(() => {
-    const heard = visible(history, "rx", myCall, rxHz);
+    // the one in contact (or just worked) shows wherever it answers from
+    const heard = atRx(history, myCall, rxHz, qso?.dx ?? lastDone);
     return withSent(heard, sentAtRx(txLog, heard, rxHz), myCall).filter((s) => s.startMs >= mineSince);
-  }, [history, myCall, rxHz, txLog, mineSince]);
+  }, [history, myCall, rxHz, txLog, mineSince, qso?.dx, lastDone]);
   // Clear hides what is there now (from the start of the slot in progress: its decodes come after the click)
   const freshMine = useCallback(() => {
     const slot = slotMsOf(modeRef.current);

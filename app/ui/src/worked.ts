@@ -1,4 +1,4 @@
-import type { Contact } from "./api";
+import { modeOf, type Contact } from "./api";
 import { locale, t } from "./i18n";
 
 /**
@@ -32,7 +32,7 @@ export function indexLog(log: Contact[]): WorkedIndex {
   for (const c of log) {
     const call = norm(c.call);
     later(idx.calls, call, c);
-    later(idx.byBand, bandKey(call, c.band, c.mode), c);
+    later(idx.byBand, bandKey(call, c.band, modeOf(c)), c);
     if (c.country) idx.countries.add(c.country);
   }
   return idx;
@@ -54,7 +54,7 @@ export function workedState(
 
 /** The tooltip for a state: what the colour means, and the last contact. */
 export function workedTip(w: { state: WorkedState; last?: Contact }, country: string): string {
-  const last = w.last && { band: w.last.band, mode: w.last.mode, date: new Date(w.last.startMs).toLocaleDateString(locale()) };
+  const last = w.last && { band: w.last.band, mode: modeOf(w.last), date: new Date(w.last.startMs).toLocaleDateString(locale()) };
   if (w.state === "country") return t("worked.country", { country });
   if (w.state === "call") return t("worked.call");
   if (w.state === "band") return t("worked.band", last ?? {});

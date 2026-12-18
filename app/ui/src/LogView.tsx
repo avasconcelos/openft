@@ -247,7 +247,7 @@ export function LogView({ contacts, onChange, onClose }: { contacts: api.Contact
                     <td>{c.country ? countryName(c.country, c.flag) : ""}</td>
                     <td className="mono">{c.grid ?? ""}</td>
                     <td className="mono">{c.band}</td>
-                    <td className="mono">{c.mode}</td>
+                    <td className="mono">{api.modeOf(c)}</td>
                     <td className="mono">{c.rstSent}</td>
                     <td className="mono">{c.rstRcvd}</td>
                     <td className="acts">
@@ -339,7 +339,7 @@ function EditRow({ contact, onSave, onCancel }: { contact: api.Contact; onSave: 
       <td><input form={form} className="mono" value={c.grid ?? ""} onChange={set("grid")} size={6} pattern="[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?" /></td>
       <td><Select label={t("lv.col.band")} value={c.band} onChange={(band) => setC({ ...c, band })}
         options={[...BANDS.map(([b]): [string, string] => [b, b]), ...(BANDS.some(([b]) => b === c.band) ? [] : [[c.band, c.band] as [string, string]])]} /></td>
-      <td><input form={form} className="mono" value={c.mode} onChange={set("mode")} size={4} required /></td>
+      <td><input form={form} className="mono" value={api.modeOf(c)} onChange={(e) => setC({ ...c, mode: e.target.value, submode: null })} size={4} required /></td>
       <td><input form={form} className="mono" value={c.rstSent} onChange={set("rstSent")} size={4} /></td>
       <td><input form={form} className="mono" value={c.rstRcvd} onChange={set("rstRcvd")} size={4} /></td>
       <td className="acts"><button form={form} type="submit" className="primary">{t("lv.save")}</button><button type="button" onClick={onCancel}>{t("lv.cancel")}</button></td>
