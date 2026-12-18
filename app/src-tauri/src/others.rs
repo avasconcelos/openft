@@ -26,9 +26,36 @@ pub(crate) fn parent_of(stat: &str) -> Option<u32> {
     rest.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// Whether a command line (NUL-separated, as in /proc/<pid>/cmdline) is om-ingestion.
+/// Whether a command line (NUL-separated, as in /proc/<pid>/cmdline) is om-ingestion
+/// itself: its own launcher, or Java running its jar or main class. Only the
+/// program counts, never something that merely names its folder (an editor,
+/// a terminal, a coding assistant working on its source).
 fn is_ingestion(cmdline: &str) -> bool {
-    cmdline.to_ascii_lowercase().contains("om-ingestion")
+    let args: Vec<String> = cmdline
+        .split('\0')
+        .filter(|a| !a.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let file = |a: &str| -> String {
+        Path::new(a)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let Some(program) = args.first().map(|a| file(a)) else {
+        return false;
+    };
+    if program.starts_with("om-ingestion") {
+        return true;
+    }
+    let java = program == "java" || program == "javaw" || program == "java.exe";
+    java && args[1..].iter().any(|a| {
+        a == "br.coxacloud.om.ingestion.ingestionapp"
+            || a.split([':', ';']).any(|p| {
+                let f = file(p);
+                f.starts_with("om-ingestion") && f.ends_with(".jar")
+            })
+    })
 }
 
 /// The program's name for the person: the file name of its first argument.
@@ -229,6 +256,28 @@ mod tests {
             "om-ingestion"
         );
         assert_eq!(name_of("", "flrig\n"), "flrig");
+    }
+
+    #[test]
+    fn only_om_ingestion_itself_is_om_ingestion() {
+        for yes in [
+            "java\0-jar\0/opt/om-ingestion/om-ingestion-service.jar\0",
+            "/usr/bin/java\0-Xmx256m\0-jar\0/home/x/om-ingestion-service-1.4.jar\0",
+            "java\0-cp\0/opt/lib/a.jar:/opt/om-ingestion-service.jar\0br.coxacloud.om.ingestion.IngestionApp\0",
+            "/opt/om-ingestion/bin/om-ingestion\0",
+        ] {
+            assert!(is_ingestion(yes), "{yes}");
+        }
+        for no in [
+            // a coding assistant working on its source must never be closed
+            "/home/x/.vscode/extensions/claude\0--add-dir=/home/x/om-solution/om-ingestion-service\0",
+            "code\0/home/x/Projects/om-solution/om-ingestion-service\0",
+            "vim\0om-ingestion-service.jar\0",
+            "bash\0-c\0cd om-ingestion-service && ./gradlew run\0",
+            "",
+        ] {
+            assert!(!is_ingestion(no), "{no}");
+        }
     }
 
     #[test]
