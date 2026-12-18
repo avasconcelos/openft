@@ -35,6 +35,16 @@ describe("workedState", () => {
   it("per band: another mode on the same band is not a repeat", () => {
     expect(workedState(idx, "DL5ZZ", "Fed. Rep. of Germany", "40m", "FT8", "band")?.state).toBe("band");
   });
+  it("an FT4 contact logged as MFSK + FT4 is a repeat on FT4, as is one logged before as plain FT4", () => {
+    const ft4 = indexLog([
+      { ...c("K1ABC", "20m", "United States", DAY), mode: "MFSK", submode: "FT4" },
+      c("W1AW", "20m", "United States", DAY, "ft4"),
+    ]);
+    const k = workedState(ft4, "K1ABC", "United States", "20m", "FT4", "band");
+    expect(k?.state).toBe("dupe");
+    expect(workedState(ft4, "W1AW", "United States", "20m", "FT4", "band")?.state).toBe("dupe");
+    expect(workedState(ft4, "K1ABC", "United States", "20m", "FT8", "band")?.state).toBe("band");
+  });
   it("any band: worked anywhere is a repeat", () => {
     expect(workedState(idx, "JA1XYZ", "Japan", "15m", "FT8", "any")?.state).toBe("dupe");
     expect(workedState(idx, "JA2ABC", "Japan", "15m", "FT8", "any")?.state).toBe("call");

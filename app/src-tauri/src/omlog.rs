@@ -113,6 +113,8 @@ fn iso(ms: i64) -> (String, String) {
 fn qso_json(c: &Contact) -> Value {
     let (date, on) = iso(c.start_ms);
     let (_, off) = iso(c.end_ms);
+    // the ADIF pair (MFSK + FT4); om-logger normalizes the same way
+    let m = openft_core::normalize_adif_mode(&c.mode, c.submode.as_deref());
     json!({
         "callsign": c.call,
         "qsoDate": date,
@@ -120,7 +122,8 @@ fn qso_json(c: &Contact) -> Value {
         "timeOff": off,
         "band": c.band,
         "freq": format!("{:.6}", c.freq_hz / 1e6),
-        "mode": c.mode,
+        "mode": m.mode,
+        "submode": m.submode,
         "rstSent": c.rst_sent,
         "rstRcvd": c.rst_rcvd,
         "gridsquare": c.grid,
@@ -673,7 +676,8 @@ mod tests {
             grid: Some("FN42".into()),
             band: "20m".into(),
             freq_hz: 14_075_234.0,
-            mode: "FT8".into(),
+            mode: "FT4".into(),
+            submode: None,
             rst_sent: "-10".into(),
             rst_rcvd: "-12".into(),
             start_ms: 1_700_000_015_000,
@@ -693,6 +697,7 @@ mod tests {
         assert_eq!(j["gridsquare"], "FN42");
         assert_eq!(j["stationCallsign"], "PY4KS");
         assert_eq!(j["myGridsquare"], "GH80");
+        assert_eq!((&j["mode"], &j["submode"]), (&json!("MFSK"), &json!("FT4")));
     }
 
     #[test]

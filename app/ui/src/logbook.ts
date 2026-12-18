@@ -1,4 +1,4 @@
-import type { Contact } from "./api";
+import { modeOf, type Contact } from "./api";
 import { countryName } from "./country";
 import { dayStart, fromLocal } from "./localtime";
 
@@ -14,7 +14,7 @@ export function search(list: Contact[], q: string): Contact[] {
 }
 
 export function sortBy(list: Contact[], key: SortKey, dir: "asc" | "desc"): Contact[] {
-  const value = (c: Contact) => key === "country" ? (c.country ? countryName(c.country, c.flag) : "") : (c[key] ?? "");
+  const value = (c: Contact) => key === "country" ? (c.country ? countryName(c.country, c.flag) : "") : key === "mode" ? modeOf(c) : (c[key] ?? "");
   const sign = dir === "asc" ? 1 : -1;
   return [...list].sort((a, b) => {
     const x = value(a), y = value(b);
@@ -60,20 +60,20 @@ export function applyFilters(list: Contact[], f: Filters, now = Date.now()): Con
   const narrowed = list.filter((c) =>
     c.startMs >= from && c.startMs < to &&
     (!f.band || c.band === f.band) &&
-    (!mode || c.mode.toUpperCase() === mode) &&
+    (!mode || modeOf(c) === mode) &&
     (!f.country || c.country === f.country));
   return search(narrowed, f.q);
 }
 
 /** Stable identity of a contact (survives saving the log). */
-export const keyOf = (c: Contact) => `${c.call}|${c.band}|${c.mode.toUpperCase()}|${c.startMs}`;
+export const keyOf = (c: Contact) => `${c.call}|${c.band}|${modeOf(c)}|${c.startMs}`;
 
 /** Bands, modes and countries present in the log, for the filter menus. */
 export function choices(list: Contact[]) {
   const bands = new Set<string>(), modes = new Set<string>(), countries = new Map<string, string | null | undefined>();
   for (const c of list) {
     if (c.band) bands.add(c.band);
-    if (c.mode) modes.add(c.mode.toUpperCase());
+    if (modeOf(c)) modes.add(modeOf(c));
     if (c.country) countries.set(c.country, c.flag);
   }
   const order = (b: string) => -(Number.parseFloat(b) * (b.endsWith("cm") ? 0.01 : 1) || 0);

@@ -1,0 +1,59 @@
+# Once a month, checks whether a new ADIF version came out and, if so, opens a PR with the
+# official MODE/SUBMODE table updated (crates/openft-core/adif/). Nothing reaches a release
+# without a merge and a tag. om-logger runs the same check on the same files.
+name: adif-update
+
+on:
+  schedule:
+    - cron: "0 9 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: adif-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Update the ADIF table
+        id: adif
+        # bash => -eo pipefail: a failing script does not hide behind tee
+        shell: bash
+        run: |
+          scripts/adif-update.sh | tee adif-update.log
+          echo "version=$(sed -n 's/^updated=//p' adif-update.log | tail -1)" >> "$GITHUB_OUTPUT"
+
+      # the pure crate is enough: it holds the table, its hash check and the mode rule
+      - name: Tests
+        if: steps.adif.outputs.version != ''
+        run: cargo test -p openft-core
+
+      - name: Open a PR
+        if: steps.adif.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.adif.outputs.version }}
+        run: |
+          branch="chore/adif-${VERSION}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "Branch $branch already exists; the PR is probably open."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add crates/openft-core/adif
+          git commit -m "chore: update the ADIF mode/submode table to ${VERSION}"
+          git push origin "$branch"
+          gh pr create --base master --head "$branch" \
+            --title "chore: update the ADIF mode/submode table to ${VERSION}" \
+            --body "Official MODE/SUBMODE table updated to ADIF ${VERSION} (unchanged copy from https://adif.org.uk). Tests passed. Check the new values against om-logger's table (same VERSION file). Logs written with the old table are rewritten when openft opens after the release."

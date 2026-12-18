@@ -41,4 +41,10 @@ describe("logbook", () => {
     expect(ch.countries.map((x) => x.name)).toEqual(["Brazil", "United States", "Japan"]);
     expect(keyOf({ ...LOG[0] })).toBe(keyOf(LOG[0]));
   });
+  it("shows, filters and keys FT4 by its submode, whether logged as MFSK + FT4 or plain FT4", () => {
+    const log = [{ ...c("K1ABC", 1, "United States", "us"), mode: "MFSK", submode: "FT4" }, { ...c("W1AW", 2, "United States", "us"), mode: "FT4" }];
+    expect(choices(log).modes).toEqual(["FT4"]);
+    expect(applyFilters(log, { ...NO_FILTERS, mode: "ft4" })).toHaveLength(2);
+    expect(keyOf(log[0])).toBe("K1ABC|40m|FT4|1");
+  });
 });

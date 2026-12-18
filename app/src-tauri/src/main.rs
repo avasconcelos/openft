@@ -811,8 +811,9 @@ fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
 fn log_contact(
     app: AppHandle,
     state: State<AppState>,
-    mut contact: log::Contact,
+    contact: log::Contact,
 ) -> Result<log::Contact, String> {
+    let mut contact = contact.normalized();
     if let Some(c) = openft_core::country_of(&contact.call) {
         contact.country = Some(c.name.clone());
         contact.flag = c.flag.clone();
@@ -835,7 +836,8 @@ fn tell_logged(s: &share::Share, c: &log::Contact) {
         dx_call: c.call.clone(),
         dx_grid: c.grid.clone().unwrap_or_default(),
         tx_hz: c.freq_hz.round() as u64,
-        mode: c.mode.clone(),
+        // WSJT-X says "FT4" here, not the ADIF pair
+        mode: c.effective_mode(),
         report_sent: c.rst_sent.clone(),
         report_rcvd: c.rst_rcvd.clone(),
         on_ms: c.start_ms,
@@ -843,8 +845,10 @@ fn tell_logged(s: &share::Share, c: &log::Contact) {
         my_grid: c.my_grid.clone(),
         ..Default::default()
     }));
+    let v = openft_core::adif_version();
     s.send(&Message::LoggedAdif(format!(
-        "<adif_ver:5>3.1.4<programid:6>openft<eoh>\n{}",
+        "<adif_ver:{}>{v}<programid:6>openft<eoh>\n{}",
+        v.len(),
         log::to_adif(c)
     )));
 }
@@ -1013,6 +1017,14 @@ fn main() {
             if let Ok(dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&dir);
                 leftovers::reap(&dir.join("rigctld.pids"));
+            }
+            // a log written with an older ADIF table follows the current one
+            if let Ok(path) = log_path(app.handle()) {
+                match log::upgrade(&path) {
+                    Ok(true) => applog::line("log", "rewritten for the current ADIF mode table"),
+                    Ok(false) => {}
+                    Err(e) => applog::line("log", &format!("ADIF upgrade failed: {e}")),
+                }
             }
             let handle = app.handle().clone();
             let emit = Arc::new(move |r: share::Request| {
