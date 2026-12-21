@@ -18,6 +18,7 @@ import { indexLog, workedState, workedTip, type WorkedScope } from "./worked";
 import { countryName } from "./country";
 import { humanError } from "./errors";
 import { fromWsjtx, type WsjtxFound } from "./wsjtx";
+import { cyclesTime, LISTEN_CHOICES, QUEUE_KEEP_CHOICES, RESEND_CHOICES, WATCHDOG_CHOICES } from "./cycles";
 
 /** Interface preferences, kept in the browser storage. */
 export interface Prefs {
@@ -25,7 +26,15 @@ export interface Prefs {
   theme: string;
   colors: string;
   advanced: boolean;
-  wait73: boolean;
+  /** Ask before each finished contact goes into the log. */
+  confirmQso: boolean;
+  /** After our RR73: their cycles to listen to (0: done at once), and how many times to send it again. */
+  listenAfterRr73: number;
+  resendRr73: number;
+  /** TX stops by itself after this many cycles with no click. */
+  watchdogCycles: number;
+  /** A caller not heard again for this many cycles leaves the answer queue. */
+  queueKeepCycles: number;
   policy: CqPolicy;
   holdTx: boolean;
   worked: WorkedScope;
@@ -326,8 +335,37 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
           )}
           {tab === "operation" && (
             <section>
-              <label className="check"><input type="checkbox" checked={prefs.wait73} onChange={(e) => setPrefs({ ...prefs, wait73: e.target.checked })} /> {t("set.wait73")}</label>
-              <small>{t("set.wait73Hint")}</small>
+              <label className="check"><input type="checkbox" checked={prefs.confirmQso} onChange={(e) => setPrefs({ ...prefs, confirmQso: e.target.checked })} /> {t("set.confirmQso")}</label>
+              <small>{t("set.confirmQsoHint")}</small>
+              <div className="field">{t("set.afterRr73")}
+                <div className="cycles">
+                  <span>{t("set.listen")}</span>
+                  <Select label={t("set.listen")} value={String(prefs.listenAfterRr73)} onChange={(v) => setPrefs({ ...prefs, listenAfterRr73: Number(v) })}
+                    options={LISTEN_CHOICES.map((n) => [String(n), String(n)])} />
+                  <span>{t("set.cycles")}</span>
+                </div>
+                <small>{prefs.listenAfterRr73 === 0 ? t("set.listenHint0") : t("set.listenHint")}</small>
+                {prefs.listenAfterRr73 > 0 && (
+                  <>
+                    <div className="cycles">
+                      <span>{t("set.resend")}</span>
+                      <Select label={t("set.resend")} value={String(prefs.resendRr73)} onChange={(v) => setPrefs({ ...prefs, resendRr73: Number(v) })}
+                        options={RESEND_CHOICES.map((n) => [String(n), String(n)])} />
+                      <span>{t("set.times")}</span>
+                    </div>
+                    <small>{t("set.resendHint")}</small>
+                  </>
+                )}
+              </div>
+              <div className="field">
+                <div className="cycles">
+                  <span>{t("set.watchdog")}</span>
+                  <Select label={t("set.watchdog")} value={String(prefs.watchdogCycles)} onChange={(v) => setPrefs({ ...prefs, watchdogCycles: Number(v) })}
+                    options={WATCHDOG_CHOICES.map((n) => [String(n), String(n)])} />
+                  <span>{t("set.watchdogUnit")}</span>
+                </div>
+                <small>{t("set.cyclesTime", cyclesTime(prefs.watchdogCycles, prefs.lang))} {t("set.watchdogHint")}</small>
+              </div>
               <div className="field">{t("set.policy")}
                 <Select wide label={t("set.policy")} value={prefs.policy} onChange={(v) => setPrefs({ ...prefs, policy: v as CqPolicy })}
                   options={[["strongest", t("set.policy.strongest")], ["farthest", t("set.policy.farthest")], ["manual", t("set.policy.manual")]]} />
@@ -347,6 +385,17 @@ export function SettingsScreen({ psk, omlog, initial, prefs: initialPrefs, tab: 
                   {(["off", "click", "auto"] as const).map((m) => <button key={m} type="button" aria-pressed={prefs.queue === m} onClick={() => setPrefs({ ...prefs, queue: m })}>{t(`set.queue.${m}`)}</button>)}
                 </div>
                 <small>{t(`set.queueHint.${prefs.queue}`)}</small>
+                {prefs.queue !== "off" && (
+                  <>
+                    <div className="cycles">
+                      <span>{t("set.queueKeep")}</span>
+                      <Select label={t("set.queueKeep")} value={String(prefs.queueKeepCycles)} onChange={(v) => setPrefs({ ...prefs, queueKeepCycles: Number(v) })}
+                        options={QUEUE_KEEP_CHOICES.map((n) => [String(n), String(n)])} />
+                      <span>{t("set.cycles")}</span>
+                    </div>
+                    <small>{t("set.cyclesTime", cyclesTime(prefs.queueKeepCycles, prefs.lang))}</small>
+                  </>
+                )}
               </div>
               <label className="check"><input type="checkbox" checked={prefs.lockScreen} onChange={(e) => setPrefs({ ...prefs, lockScreen: e.target.checked })} /> {t("set.lockScreen")}</label>
               <small>{t("set.lockScreenHint")}</small>

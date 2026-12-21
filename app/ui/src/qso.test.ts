@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advance, callCq, message, replyTo, sent, stepLabel, type Qso, isEvenSlot } from "./qso";
+import { advance, callCq, message, pills, replyTo, sent, type Pill, type Qso, isEvenSlot } from "./qso";
 
 const ME = { call: "PY4KS", grid: "GH80AC" };
 const row = (msg: string, snr = -12, slotMs = 15_000) => ({ message: msg, snr, freq: 1200, slotMs });
@@ -8,7 +8,7 @@ describe("qso", () => {
   it("CQ message uses 4-character grid", () => {
     const q = callCq(1500, true);
     expect(message(q, ME)).toBe("CQ PY4KS GH80");
-    expect(stepLabel(q)).toBe("cq");
+    expect(q.side).toBe("cq");
   });
 
   it("replying to a CQ sends my grid in the opposite period", () => {
@@ -45,10 +45,20 @@ describe("qso", () => {
     q = advance(q, [row("PY4KS K1ABC R-08")], ME);
     expect(message(q, ME)).toBe("K1ABC PY4KS RR73");
     expect(sent(q, "K1ABC PY4KS R-15").done).toBe(false);
-    // after RR73 we wait for their 73
+    // our RR73 closes it: their 73 after it is a courtesy, not waited for
     q = sent(q, "K1ABC PY4KS RR73");
-    expect(q).toMatchObject({ step: "wait73", done: false });
-    expect(stepLabel(q)).toBe("73");
+    expect(q.done).toBe(true);
+  });
+
+  it("answering: never done before their RR73 or RRR (or their own 73)", () => {
+    let q: Qso = replyTo(row("CQ K1ABC FN42"), ME)!;
+    q = advance(q, [row("PY4KS K1ABC -09")], ME);
+    q = sent(q, "K1ABC PY4KS R-12");
+    expect(q.done).toBe(false);
+    // they missed our R-report and send the report again: keep confirming, still not done
+    q = advance(q, [row("PY4KS K1ABC -09")], ME);
+    expect(q).toMatchObject({ step: "rreport", done: false });
+    expect(advance(q, [row("PY4KS K1ABC RRR")], ME)).toMatchObject({ step: "73", done: false });
     expect(advance(q, [row("PY4KS K1ABC 73")], ME).done).toBe(true);
   });
 
@@ -101,21 +111,46 @@ describe("answers to my CQ", () => {
   });
 });
 
-describe("waiting for 73", () => {
-  it("gives up waiting after 4 slots: the contact already counts", () => {
-    let q: Qso = sent(replyTo(row("PY4KS K1ABC R-08"), ME)!, "K1ABC PY4KS RR73");
-    for (let i = 0; i < 3; i++) {
-      q = advance(q, [], ME);
-      expect(q.done).toBe(false);
+describe("after our RR73", () => {
+  const AFTER = { listen: 1, resend: 3 };
+  const THEIRS = { theirs: true, resend: 3 };
+  const atRr73 = () => replyTo(row("PY4KS K1ABC R-08"), ME)!;
+  it("listens to their next cycle; nothing from them counts the contact", () => {
+    const q = sent(atRr73(), "K1ABC PY4KS RR73", AFTER);
+    expect(q).toMatchObject({ step: "check", done: false });
+    expect(message(q, ME)).toBe("");
+    // our own cycle does not count
+    expect(advance(q, [], ME, { theirs: false, resend: 3 })).toEqual(q);
+    expect(advance(q, [], ME, THEIRS)).toMatchObject({ done: true });
+  });
+  it("their 73 counts it at once", () => {
+    const q = sent(atRr73(), "K1ABC PY4KS RR73", { listen: 3, resend: 3 });
+    expect(advance(q, [row("PY4KS K1ABC 73")], ME, THEIRS)).toMatchObject({ done: true });
+  });
+  it("their R-report again: they missed it, send RR73 again, up to the limit", () => {
+    let q = sent(atRr73(), "K1ABC PY4KS RR73", AFTER);
+    for (let i = 1; i <= 3; i++) {
+      q = advance(q, [row("PY4KS K1ABC R-08")], ME, THEIRS);
+      expect(q).toMatchObject({ step: "rr73", resent: i, done: false });
+      expect(message(q, ME)).toBe("K1ABC PY4KS RR73");
+      q = sent(q, "K1ABC PY4KS RR73", AFTER);
     }
-    expect(advance(q, [], ME).done).toBe(true);
+    q = advance(q, [row("PY4KS K1ABC R-08")], ME, THEIRS);
+    expect(q).toMatchObject({ done: true, unconfirmed: true });
+  });
+  it("resend 0: the first repeat ends it, not confirmed", () => {
+    const q = sent(atRr73(), "K1ABC PY4KS RR73", AFTER);
+    expect(advance(q, [row("PY4KS K1ABC R-08")], ME, { theirs: true, resend: 0 })).toMatchObject({ done: true, unconfirmed: true });
+  });
+  it("listen 0: done as soon as the RR73 is out", () => {
+    expect(sent(atRr73(), "K1ABC PY4KS RR73", { listen: 0, resend: 3 })).toMatchObject({ done: true });
   });
 });
 
-describe("not waiting for 73", () => {
-  it("contact ends as soon as RR73 is sent", () => {
+describe("calling CQ", () => {
+  it("contact ends as soon as our RR73 is sent", () => {
     const q = replyTo(row("PY4KS K1ABC R-08"), ME)!;
-    expect(sent(q, "K1ABC PY4KS RR73", false).done).toBe(true);
+    expect(sent(q, "K1ABC PY4KS RR73").done).toBe(true);
   });
 });
 
@@ -145,5 +180,51 @@ describe("special calls sent as a hash, shown as <CALL>", () => {
   it("answering a row with a bracketed call keeps the call itself", () => {
     expect(replyTo(row("PY4KS <AM150H> -10"), ME)!.dx).toBe("AM150H");
     expect(replyTo(row("CQ <AM150H> IN80"), ME)!.dx).toBe("AM150H");
+  });
+});
+
+const states = (q: Qso) => pills(q, ME).map((p: Pill) => `${p.state}${p.ours ? ">" : "<"}`).join(" ");
+
+describe("steps in the footer", () => {
+  it("calling CQ: ours are CQ, report and RR73; their 73 is optional", () => {
+    let q: Qso = callCq(1500, true);
+    expect(states(q)).toBe("send> wait< todo> todo< todo> todo<");
+    q = sent(q, "CQ PY4KS GH80");
+    q = sent(q, "CQ PY4KS GH80");
+    expect(pills(q, ME)[0]).toMatchObject({ times: 2, text: "CQ PY4KS GH80" });
+    // K1ABC answers: we keep what we said
+    const a = replyTo(row("PY4KS K1ABC FN42"), ME)!;
+    q = { ...a, said: [0, 1, 2, 3, 4, 5].map((i) => a.said?.[i] ?? q.said?.[i]), times: q.times };
+    expect(q.side).toBe("cq");
+    expect(states(q)).toBe("done> done< send> wait< todo> todo<");
+    q = advance(sent(q, "K1ABC PY4KS -12"), [row("PY4KS K1ABC R-08")], ME);
+    expect(states(q)).toBe("done> done< done> done< send> wait<");
+    expect(pills(q, ME)[5].optional).toBe(true);
+    q = sent(q, "K1ABC PY4KS RR73", { listen: 1, resend: 3 });
+    expect(states(q)).toBe("done> done< done> done< done> wait<");
+    // they missed it: RR73 again, counted
+    q = sent(advance(q, [row("PY4KS K1ABC R-08")], ME, { theirs: true, resend: 3 }), "K1ABC PY4KS RR73", { listen: 1, resend: 3 });
+    expect(pills(q, ME)[4]).toMatchObject({ state: "done", times: 2 });
+  });
+
+  it("answering: ours are grid, R-report and 73; their CQ we reacted to is done", () => {
+    let q: Qso = replyTo(row("CQ K1ABC FN42"), ME)!;
+    expect(q.side).toBe("answer");
+    expect(states(q)).toBe("done< send> wait< todo> todo< todo>");
+    q = advance(sent(q, "K1ABC PY4KS GH80"), [row("PY4KS K1ABC -09")], ME);
+    expect(states(q)).toBe("done< done> done< send> wait< todo>");
+    q = advance(sent(q, "K1ABC PY4KS R-12"), [row("PY4KS K1ABC RR73")], ME);
+    expect(states(q)).toBe("done< done> done< done> done< send>");
+    expect(pills(q, ME).some((p) => p.optional)).toBe(false);
+  });
+
+  it("the side comes from what they sent when we join halfway", () => {
+    expect(replyTo(row("PY4KS K1ABC FN42"), ME)!.side).toBe("cq");
+    expect(replyTo(row("PY4KS K1ABC R-05"), ME)!.side).toBe("cq");
+    expect(replyTo(row("PY4KS K1ABC -05"), ME)!.side).toBe("answer");
+    expect(replyTo(row("PY4KS K1ABC RR73"), ME)!.side).toBe("answer");
+    expect(replyTo(row("W1XYZ K1ABC FN42"), ME)!.side).toBe("answer");
+    // they sent their report straight away: our grid never went out
+    expect(states(replyTo(row("PY4KS K1ABC -05"), ME)!)).toBe("skip< skip> done< send> wait< todo>");
   });
 });
