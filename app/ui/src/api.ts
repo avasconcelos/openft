@@ -129,7 +129,9 @@ export const listOutputs = () => invoke<Input[]>("list_outputs");
 export const openOutput = (output: string, gain: number) => invoke<void>("open_output", { output, gain });
 /** User action only: starts transmitting. */
 /** `catPtt`: the radio is keyed through CAT, so refuse when CAT is not connected. */
-export const txStart = (message: string, freq: number, even: boolean, mode: "FT8" | "FT4", catPtt: boolean) => invoke<void>("tx_start", { message, freq, even, mode, catPtt });
+/** `watchdogCycles`: stop by itself after this many cycles with no click (Settings). */
+export const txStart = (message: string, freq: number, even: boolean, mode: "FT8" | "FT4", catPtt: boolean, watchdogCycles: number) =>
+  invoke<void>("tx_start", { message, freq, even, mode, catPtt, watchdogCycles });
 /** The diagnostics text, and where it was saved. */
 export const diagnostics = (ui: string) => invoke<[string, string]>("diagnostics", { ui });
 export const logUi = (line: string) => invoke<void>("log_ui", { line }).catch(() => {});

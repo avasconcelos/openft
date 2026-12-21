@@ -5,13 +5,14 @@ import { signalHz } from "./waterfall-math";
 import { bandOf, bandsFor, dialOf, formatHz, isToday, slotMsOf, type FtMode } from "./bands";
 import { countryName } from "./country";
 import { parse } from "./message";
-import { addSlot, atRx, LIST_MAX, sentAtRx, visible, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
+import { addSlot, atRx, LIST_MAX, sentAtRx, visible, whereFrom, withoutOwnTx, withSent, type Filter, type Row, type Slot } from "./history";
+import { ConfirmQso } from "./ConfirmQso";
 import { locale, setLang, systemLang, t, type Key, type Lang } from "./i18n";
 import { LogView } from "./LogView";
 import { Health } from "./Health";
 import { clockOffset, type Status } from "./health-state";
 import { Menu, type Item } from "./Menu";
-import { advance, callCq, isEvenSlot, locks, message, pickAnswer, replyTo, sent, type CqPolicy, type Qso } from "./qso";
+import { advance, callCq, isEvenSlot, locks, message, pickAnswer, pills, replyTo, sent, type CqPolicy, type Qso } from "./qso";
 import { NO_RIG } from "./Rig";
 import { UpdateBar, useUpdates } from "./Update";
 import { startBlink } from "./blink";
@@ -58,7 +59,11 @@ function loadPrefs(): Prefs {
     theme: stored("theme", "darcula"),
     colors: stored("wf-colors", "classic"),
     advanced: stored("advanced", "0") === "1",
-    wait73: stored("wait-73", "1") === "1",
+    confirmQso: stored("confirm-qso", "1") === "1",
+    listenAfterRr73: Number(stored("listen-after-rr73", "1")),
+    resendRr73: Number(stored("resend-rr73", "3")),
+    watchdogCycles: Number(stored("watchdog-cycles", "24")) || 24,
+    queueKeepCycles: Number(stored("queue-keep-cycles", "8")) || 8,
     policy: stored("cq-policy", "strongest") as CqPolicy,
     holdTx: stored("hold-tx", "0") === "1",
     worked: stored("worked-scope", "band") as WorkedScope,
@@ -74,7 +79,9 @@ function loadPrefs(): Prefs {
 function storePrefs(p: Prefs) {
   const set = (k: string, v: string) => localStorage.setItem(`openft-${k}`, v);
   set("lang", p.lang); set("theme", p.theme); set("wf-colors", p.colors); set("cq-policy", p.policy); set("worked-scope", p.worked);
-  set("advanced", p.advanced ? "1" : "0"); set("wait-73", p.wait73 ? "1" : "0"); set("hold-tx", p.holdTx ? "1" : "0");
+  set("advanced", p.advanced ? "1" : "0"); set("confirm-qso", p.confirmQso ? "1" : "0");
+  set("listen-after-rr73", String(p.listenAfterRr73)); set("resend-rr73", String(p.resendRr73));
+  set("watchdog-cycles", String(p.watchdogCycles)); set("queue-keep-cycles", String(p.queueKeepCycles)); set("hold-tx", p.holdTx ? "1" : "0");
   set("drawers-open", p.drawersOpen ? "1" : "0");
   set("list-max", String(p.listMax));
   set("answer-queue", p.queue);
@@ -88,7 +95,7 @@ setLang(initialPrefs.lang);
 export function App() {
   const [settings, setSettings] = useState<api.Settings | null>(null);
   const [prefs, setPrefs] = useState(initialPrefs);
-  const { theme, colors, advanced, wait73, policy, holdTx, queue: queueMode } = prefs;
+  const { theme, colors, advanced, confirmQso, policy, holdTx, queue: queueMode } = prefs;
   // RX and TX start open unless the person chose otherwise in Settings
   const [drawer, setDrawer] = useState(initialPrefs.drawersOpen);
   const [level, setLevel] = useState<number | null>(null);
@@ -114,6 +121,8 @@ export function App() {
   const [lastDone, setLastDone] = useState<string | null>(null);
   const drawCost = useRef<number[]>([]);
   const [txError, setTxError] = useState<string | null>(null);
+  /** Why the audio output to the radio did not open; nothing can go on the air until it does. */
+  const [outputFailed, setOutputFailed] = useState<string | null>(null);
   const [outOpen, setOutOpen] = useState(initialPrefs.drawersOpen);
   const [power, setPower] = useState(() => Number(stored("power", "100")));
   // the assistant's TX test can change the level too
@@ -133,15 +142,18 @@ export function App() {
   const rxRef = useRef(rxHz);
   rxRef.current = rxHz;
   const modeRef = useRef(mode);
+  // read by the TX events and by each new slot, which must not run again when a setting changes
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   modeRef.current = mode;
   /** The whole log; null until it has loaded. */
   const [contacts, setContacts] = useState<api.Contact[] | null>(null);
+  // finished contacts waiting for "Save" or "Discard", oldest first
+  const [toConfirm, setToConfirm] = useState<api.Contact[]>([]);
   const [logOpen, setLogOpen] = useState(false);
   /** What the radio is tuned to (CAT); null without CAT. */
   const [radio, setRadio] = useState<api.RigEvent | null>(null);
   const [contactsOpen, setContactsOpen] = useState(() => stored("contacts", "1") === "1");
-  const wait73Ref = useRef(wait73);
-  wait73Ref.current = wait73;
   const qsoRef = useRef<Qso | null>(null);
   qsoRef.current = qso;
   // stations that called while we were busy (Settings: answer queue)
@@ -206,14 +218,21 @@ export function App() {
       api.txHalt();
       setQso(null);
     }
+    // they kept repeating their R-report: our RR73 never reached them, so there is no contact to log
+    if (q.unconfirmed) return setTxError(t("qso.unconfirmed", { dx: q.dx ?? "" }));
     if (!q.dx || !q.rcvd || !settings) return;
     const now = Date.now();
-    api.logContact({
+    // taken now: the band, frequency and mode may change before the person answers
+    const contact: api.Contact = {
       call: q.dx, grid: q.grid ?? null, band: onBand, freqHz: dialHz + q.freq, mode,
       rstSent: q.report, rstRcvd: q.rcvd, startMs: q.startMs ?? now, endMs: now,
-      myCall: settings.callsign, myGrid: settings.grid,
-    }).then((c) => setContacts((l) => [...(l ?? []), c])).catch((err) => setTxError(t("log.saveFailed", { err: humanError(err) })));
+      myCall: settings.callsign, myGrid: settings.grid, ...whereFrom(history, q.dx),
+    };
+    if (confirmQso) setToConfirm((l) => [...l, contact]);
+    else saveContact(contact);
   };
+  const saveContact = (c: api.Contact) =>
+    api.logContact(c).then((saved) => setContacts((l) => [...(l ?? []), saved])).catch((err) => setTxError(t("log.saveFailed", { err: humanError(err) })));
   const finishRef = useRef(finish);
   finishRef.current = finish;
   const drawLine = useRef<((binHz: number, bins: number[]) => void) | null>(null);
@@ -238,6 +257,16 @@ export function App() {
     localStorage.setItem("openft-mode", mode);
   }, [drawer, outOpen, rxHz, txHz, power, radioBand, contactsOpen, mode]);
 
+  /** Opens the output to the radio; a sound server that was busy for a moment gets a second try. */
+  const openOutputOnce = useCallback(async (output: string, gain: number) => {
+    try {
+      await api.openOutput(output, gain);
+      setOutputFailed(null);
+    } catch {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      await api.openOutput(output, gain).then(() => setOutputFailed(null), (err) => setOutputFailed(humanError(err)));
+    }
+  }, []);
   /** Listens to, feeds and controls radio `r` (stopping any transmission first). */
   const connectRadio = useCallback(async (r: api.Radio | null, withRig = true) => {
     api.txHalt().catch(() => {});
@@ -256,7 +285,8 @@ export function App() {
       setVolSet((n) => n + 1);
     }
     await api.startListening(r.input, modeRef.current).catch((err) => setLost(humanError(err)));
-    if (r.output) await api.openOutput(r.output, level / 100).catch((err) => setTxError(humanError(err)));
+    setOutputFailed(null);
+    if (r.output) await openOutputOnce(r.output, level / 100);
     else await api.closeOutput();
     // another program holding the radio is closed first, with the person's OK
     if (!withRig) api.rigConnect(NO_RIG).catch(() => {});
@@ -388,11 +418,12 @@ export function App() {
           setTxLog((l) => [...l, { slotMs: e.slotMs, message: e.message, freq: qsoRef.current?.freq ?? 0 }].slice(-50));
         } else if (e.kind === "off") {
           const q = qsoRef.current;
-          const after = q && onAirRef.current ? sent(q, onAirRef.current, wait73Ref.current) : null;
+          const p = prefsRef.current;
+          const after = q && onAirRef.current ? sent(q, onAirRef.current, { listen: p.listenAfterRr73, resend: p.resendRr73 }) : null;
           if (after?.done) finishRef.current(after);
-          else if (after?.step === "wait73") {
-            api.txHalt(); // RR73 went out: listen for their 73
+          else if (after?.step === "check") {
             setQso(after);
+            api.txUpdate(""); // RR73 went out: hold (send nothing), and listen whether they copied it
           }
           setOnAir(null);
           setTuneUntil(null);
@@ -476,13 +507,14 @@ export function App() {
     // someone answered our CQ: take them up if the policy says so (same frequency and period)
     const picked = q && !q.done ? pickAnswer(q, heard, me, policy) : null;
     const answered = picked ? replyTo(picked, me) : null;
-    const next = !q || q.done ? q : answered && !answered.done ? { ...answered, freq: q.freq, even: q.even, startMs: Date.now() } : advance(q, heard, me);
+    const next = !q || q.done ? q : answered && !answered.done ? { ...answered, freq: q.freq, even: q.even, startMs: Date.now(), said: [0, 1, 2, 3, 4, 5].map((i) => answered.said?.[i] ?? q.said?.[i]), times: q.times } : advance(q, heard, me, { theirs: isEvenSlot(last.startMs, modeRef.current) !== q.even, resend: prefsRef.current.resendRr73 });
     // whoever else calls waits in line; the one in contact and the one just worked don't
-    if (queueMode !== "off") setQueue((w) => updateQueue(w, heard, me, [next?.dx ?? null, lastDoneRef.current], last.startMs));
+    const keepMs = prefsRef.current.queueKeepCycles * slotMsOf(modeRef.current);
+    if (queueMode !== "off") setQueue((w) => updateQueue(w, heard, me, [next?.dx ?? null, lastDoneRef.current], last.startMs, keepMs));
     if (!q || !next || q.done || next === q) return;
     setQso(next);
     if (next.done) finishRef.current(next);
-    else if (next.step !== "wait73") api.txUpdate(message(next, me));
+    else api.txUpdate(message(next, me));
   }, [history, me, policy, queueMode]);
 
   useEffect(() => {
@@ -493,6 +525,7 @@ export function App() {
   const catPtt = !!active?.rig.model && active.rig.ptt === "cat";
   const txBlocked =
     !active?.output ? t("block.output") :
+    outputFailed ? t("block.outputFailed", { why: outputFailed }) :
     !me.grid ? t("block.grid") :
     waiting ? t("block.waiting") :
     active?.rig.model && active.rig.ptt === "cat" && radio?.kind !== "state" ? t("block.cat") :
@@ -503,7 +536,7 @@ export function App() {
     setTxError(null);
     setLastDone(null);
     setQso({ ...q, startMs: q.startMs ?? Date.now() });
-    api.txStart(message(q, me), q.freq, q.even, mode, catPtt).catch((err) => {
+    api.txStart(message(q, me), q.freq, q.even, mode, catPtt, prefs.watchdogCycles).catch((err) => {
       setTxError(humanError(err));
       setQso(null);
     });
@@ -798,10 +831,16 @@ export function App() {
           tuneLeft={tuneUntil !== null ? Math.max(0, Math.ceil((tuneUntil - clockNow) / 1000)) : null} />
       )}
       {queue.length > 0 && <QueueList queue={queue} myGrid={me.grid} onRemove={(call) => setQueue((l) => withoutCall(l, call))} />}
-      <TxBar qso={qso} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone}
+      <TxBar qso={qso} steps={qso && !qso.done ? pills(qso, me) : []} next={qso ? message(qso, me) : null} onAir={!!onAir || tuneUntil !== null} lastDone={lastDone}
         warning={txError ?? txBlocked} canCq={!txBlocked && !!settings?.callsign} onCq={callCqNow} onStop={stopTx} nudge={nudged}
-        queued={queue[0]?.call ?? null} onNext={callNext} />
+        queued={queue[0]?.call ?? null} onNext={callNext}
+        onRetry={outputFailed && active?.output ? () => void openOutputOnce(active.output, power / 100) : undefined} />
 
+      {toConfirm.length > 0 && (
+        <ConfirmQso contact={toConfirm[0]} n={1} total={toConfirm.length}
+          onSave={() => { saveContact(toConfirm[0]); setToConfirm((l) => l.slice(1)); }}
+          onDiscard={() => setToConfirm((l) => l.slice(1))} />
+      )}
       <TipLayer />
       {logOpen && <LogView contacts={contacts} onChange={setContacts} onClose={() => setLogOpen(false)} />}
       {settings && (editing || firstRun) && (

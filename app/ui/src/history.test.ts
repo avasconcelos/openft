@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSlot, atRx, capRows, MAX_SLOTS, visible, withoutOwnTx, sentAtRx, withSent, type Slot } from "./history";
+import { addSlot, atRx, capRows, MAX_SLOTS, visible, whereFrom, withoutOwnTx, sentAtRx, withSent, type Slot } from "./history";
 
 const slot = (label: string, msgs: [string, number][]): Slot => ({
   label,
@@ -79,5 +79,14 @@ describe("capRows", () => {
 
   it("leaves a small history untouched", () => {
     expect(capRows([slot(1, 10), slot(2, 10)], 200).map((s) => s.startMs)).toEqual([1, 2]);
+  });
+  it("finds the country of a station from what it sent, newest first", () => {
+    const at = (message: string, country: string, flag: string) => ({ snr: -10, dt: 0, freq: 1000, message, country, flag });
+    const h: Slot[] = [
+      { label: "1", startMs: 0, decodes: [at("CQ ON5LM JO20", "Belgium", "be")] },
+      { label: "2", startMs: 1, decodes: [at("PY4KS ON5LM R-12", "Belgium (new)", "be"), at("ON5LM PY4KS -07", "Brazil", "br")] },
+    ];
+    expect(whereFrom(h, "ON5LM")).toEqual({ country: "Belgium (new)", flag: "be" });
+    expect(whereFrom(h, "K1ABC")).toEqual({});
   });
 });

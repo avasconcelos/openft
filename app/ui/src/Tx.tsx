@@ -1,12 +1,11 @@
 import { VSlider } from "./VSlider";
 import { t } from "./i18n";
-import type { Qso } from "./qso";
-import { stepLabel } from "./qso";
-
-const STEPS = ["cq", "report", "confirm", "bye", "73"] as const;
+import type { Pill, Qso } from "./qso";
 
 interface BarProps {
   qso: Qso | null;
+  /** The six messages of the contact and where it stands (see `pills`). */
+  steps: Pill[];
   next: string | null;
   onAir: boolean;
   lastDone: string | null;
@@ -19,15 +18,16 @@ interface BarProps {
   /** First station waiting in the answer queue, offered when nothing runs. */
   queued: string | null;
   onNext: () => void;
+  /** Offered when the audio output to the radio did not open: try opening it again. */
+  onRetry?: () => void;
 }
 
 /** Footer: what the station is doing, the contact steps, and Call/Stop. */
-export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop, nudge, queued, onNext }: BarProps) {
+export function TxBar({ qso, steps, next, onAir, lastDone, warning, canCq, onCq, onStop, nudge, queued, onNext, onRetry }: BarProps) {
   const active = !!qso && !qso.done;
   const state = active
     ? qso.dx ? t("qso.with", { dx: qso.dx }) : t("qso.cq")
     : lastDone ? t("qso.done", { dx: lastDone }) : t("qso.idle");
-  const now = active ? STEPS.indexOf(stepLabel(qso)) : -1;
   return (
     <footer className={`txbar${onAir ? " on" : ""}`}>
       <div className="state" role="status"><span className="led" />{onAir ? t("qso.onAir", { state }) : state}</div>
@@ -35,21 +35,31 @@ export function TxBar({ qso, next, onAir, lastDone, warning, canCq, onCq, onStop
         {active ? (
           <>
             <ol className="steps" aria-label={t("qso.steps")}>
-              {STEPS.flatMap((step, i) => [
-                ...(i > 0 ? [<li key={`a${i}`} className={`arrow${i === now + 1 ? " go" : ""}`} aria-hidden>›</li>] : []),
-                <li key={step} className={`step${i < now ? " done" : i === now ? " now" : ""}`}>{t(`step.${step}`)}</li>,
-              ])}
+              {steps.flatMap((p, i) => {
+                const who = t(p.ours ? "step.you" : "step.them");
+                const tip = [`${who}${p.optional ? ` (${t("step.optional")})` : ""}`, p.text].filter(Boolean).join(": ");
+                return [
+                  ...(i > 0 ? [<li key={`a${i}`} className={`arrow${p.state === "send" || p.state === "wait" ? " go" : ""}`} aria-hidden>›</li>] : []),
+                  <li key={p.key} className={`step ${p.state}${p.state === "send" && onAir ? " live" : ""}${p.optional ? " optional" : ""}`} data-tip={tip} aria-label={`${t(`step.${p.key}`)}, ${tip}`}>
+                    {p.state === "done" && <span aria-hidden>✓ </span>}
+                    {t(`step.${p.key}`)} <span className="dir" aria-hidden>{p.ours ? "→" : "←"}</span>
+                    {p.times && <span className="times"> ×{p.times}</span>}
+                  </li>,
+                ];
+              })}
             </ol>
             {nudge ? (
               <div className="nextmsg locked"><small>{t("qso.locked")}</small></div>
-            ) : qso.step === "wait73" ? (
-              <div className="nextmsg"><small>{t("qso.wait73", { dx: qso.dx ?? "" })}</small></div>
+            ) : qso.step === "check" ? (
+              <div className="nextmsg"><small>{t("qso.check", { dx: qso.dx ?? "" })}</small></div>
             ) : (
               <div className="nextmsg"><small>{t("qso.next")}</small> <span className="mono">{next}</span></div>
             )}
           </>
         ) : (
-          <div className={`nextmsg${nudge ? " locked" : ""}`}><small>{nudge ? t("qso.locked") : warning ?? (queued ? t("queue.next", { dx: queued }) : t("qso.hint"))}</small></div>
+          <div className={`nextmsg${nudge ? " locked" : onRetry ? " locked" : ""}`}><small>{nudge ? t("qso.locked") : warning ?? (queued ? t("queue.next", { dx: queued }) : t("qso.hint"))}</small>
+            {onRetry && !nudge && <> <button type="button" className="btn plain" onClick={onRetry}>{t("tx.retryOutput")}</button></>}
+          </div>
         )}
       </div>
       <div className="acts">

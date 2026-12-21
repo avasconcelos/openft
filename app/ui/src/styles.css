@@ -154,8 +154,16 @@ main { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto
 .steps { display:flex; align-items:center; gap:2px; list-style:none; margin:0; padding:0; }
 .steps li.step { font-size:13px; padding:2px 12px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }
 .steps li.step.done { border-color:var(--cq); color:var(--cq); }
-.steps li.step.now { border-color:var(--accent); color:var(--accent); }
-[data-blink] .steps li.step.now { background:color-mix(in srgb, var(--accent) 22%, transparent); }
+/* ours going out: accent, filled with the TX colour while on the air; theirs listened for: dashed, blinking */
+.steps li.step.send { border-color:var(--accent); color:var(--accent); }
+.steps li.step.send.live { background:var(--tx); border-color:var(--tx); color:var(--bg); }
+.steps li.step.wait { border-style:dashed; border-color:var(--accent); color:var(--accent); }
+[data-blink] .steps li.step.wait, [data-blink] .steps li.step.send.live { background:color-mix(in srgb, var(--accent) 22%, transparent); }
+[data-blink] .steps li.step.send.live { background:color-mix(in srgb, var(--tx) 70%, transparent); }
+.steps li.step.skip { opacity:.45; }
+.steps li.step.optional:not(.done) { border-style:dotted; }
+.steps li.step .dir { opacity:.7; }
+.steps li.step .times { font-weight:700; }
 .steps li.arrow { color:var(--line); font-size:14px; padding:0 4px; }
 .steps li.arrow.go { color:var(--accent); transform:translateX(-2px); opacity:.5; }
 [data-blink] .steps li.arrow.go { transform:translateX(3px); opacity:1; }
@@ -218,7 +226,7 @@ main.locked .pane .row:hover { background:none; }
   .status { display:none; }
   main { grid-template-columns:auto 1fr auto; } main .pane { grid-column:2; }
 }
-@media (prefers-reduced-motion: reduce) { .row.fresh, .txbar.on .led, .steps li.step.now, .steps li.arrow.go { animation:none; } }
+@media (prefers-reduced-motion: reduce) { .row.fresh, .txbar.on .led, .steps li.step.wait, .steps li.step.live, .steps li.arrow.go { animation:none; } }
 
 /* first-run setup */
 .status .bad { color:var(--me); }
@@ -682,3 +690,19 @@ main.locked .pane .row:hover { background:none; }
 .queue li .x { width:22px; height:22px; padding:0; border:0; border-radius:6px; background:none; color:var(--muted); font-size:16px; line-height:1; cursor:pointer; }
 .queue li .x:hover { color:var(--me); background:color-mix(in srgb, var(--me) 14%, transparent); }
 .settings small.warn { color:var(--new); }
+
+/* a finished contact: save it or not, in the middle of the screen; the TX bar (Stop) stays above the dim */
+.confirmback { position:fixed; inset:0; z-index:44; display:grid; place-items:center; background:rgba(0,0,0,.55); }
+#root:has(.confirmback) > .txbar { position:relative; z-index:45; }
+.confirmbox { width:min(420px, 92vw); display:flex; flex-direction:column; gap:12px; padding:22px 24px; background:var(--surface); border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 48px rgba(0,0,0,.45); }
+.confirmbox header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+.confirmbox h3, .confirmbox p, .confirmbox dl { margin:0; }
+.confirmbox header small, .confirmbox p { color:var(--muted); }
+.confirmbox .who { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+.confirmbox .who strong { font-size:26px; letter-spacing:.02em; }
+.confirmbox dl { display:flex; gap:24px; }
+.confirmbox dt { color:var(--muted); font-size:12px; }
+.confirmbox dd { margin:0; font-size:17px; font-weight:700; }
+.confirmbox .acts { display:flex; justify-content:flex-end; gap:10px; margin-top:4px; }
+/* a number of cycles in a sentence: "Listen for the answer for [1] cycle(s)" */
+.settings .cycles { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:6px; }

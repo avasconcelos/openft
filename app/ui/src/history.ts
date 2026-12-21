@@ -110,3 +110,13 @@ export function withSent(slots: ShownSlot[], sent: { slotMs: number; message: st
   }));
   return [...slots, ...own].sort((a, b) => a.startMs - b.startMs);
 }
+
+/** Country and flag of `call`, from the newest message it sent that we heard; empty when none. */
+export function whereFrom(history: Slot[], call: string): Pick<Decode, "country" | "flag"> {
+  for (let i = history.length - 1; i >= 0; i--) {
+    for (const d of history[i].decodes) {
+      if (d.country && parse(d.message, "").call === call) return { country: d.country, flag: d.flag ?? null };
+    }
+  }
+  return {};
+}

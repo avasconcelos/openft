@@ -7,13 +7,31 @@ import { slotMsOf, type FtMode } from "./bands";
  */
 import { bare, isCall } from "./message";
 
-export type Step = "cq" | "grid" | "report" | "rreport" | "rr73" | "73" | "wait73";
+/** "check": our RR73 went out, and we listen whether they got it (see {@link AfterRr73}). */
+export type Step = "cq" | "grid" | "report" | "rreport" | "rr73" | "73" | "check";
 
-/** Slots to wait for their 73 after our RR73 (one minute). */
-export const WAIT_73_SLOTS = 4;
+/**
+ * What happens after our RR73, as the WSJT-X guide asks ("log a QSO when you send RR73 if you are
+ * reasonably confident it will be copied... watch for any indication that it was not"). Both come from Settings.
+ */
+export interface AfterRr73 {
+  /** Their cycles to listen to before the contact counts; 0 ends it as soon as the RR73 is out. */
+  listen: number;
+  /** RR73 sent again at most this many times when they repeat their R-report (they did not copy it). */
+  resend: number;
+}
+
+/** Which side of the standard exchange we are on: we called CQ, or we answered someone's. */
+export type Side = "cq" | "answer";
 
 export interface Qso {
   step: Step;
+  /** Unknown only in contacts made before this was kept: then taken as "cq" when calling CQ. */
+  side?: Side;
+  /** The six messages of the exchange (CQ, grid, report, R-report, RR73/RRR, 73) as they went out or came in. */
+  said?: (string | undefined)[];
+  /** How many times each of our messages went out. */
+  times?: number[];
   /** The other station; null while calling CQ. */
   dx: string | null;
   /** Report we send them, e.g. "-07". */
@@ -23,8 +41,12 @@ export interface Qso {
   /** Audio frequency we transmit on, Hz. */
   freq: number;
   done: boolean;
-  /** Slots already waited for their 73. */
-  waited?: number;
+  /** While checking: their cycles still to listen to. */
+  left?: number;
+  /** Times our RR73 was sent again. */
+  resent?: number;
+  /** Ended without them copying our RR73: not a contact, nothing goes into the log. */
+  unconfirmed?: boolean;
   /** Their grid, when they sent it. */
   grid?: string;
   /** Report they gave us, e.g. "-09". */
@@ -60,7 +82,32 @@ export const isEvenSlot = (slotMs: number, mode: FtMode = "FT8") => Math.floor(s
 export const locks = (q: Qso | null, onAir: boolean) => (!!q && !q.done) || onAir;
 
 export function callCq(freq: number, even: boolean): Qso {
-  return { step: "cq", dx: null, report: "", even, freq, done: false };
+  return { step: "cq", side: "cq", dx: null, report: "", even, freq, done: false };
+}
+
+/** Which of the six messages of the exchange `msg` is: 0 CQ, 1 grid, 2 report, 3 R-report, 4 RR73/RRR, 5 73. */
+export function msgIndex(msg: string): number | null {
+  const t = words(msg);
+  if (t[0] === "CQ") return 0;
+  const x = t[2] ?? "";
+  if (x === "RR73" || x === "RRR") return 4;
+  if (x === "73") return 5;
+  if (/^R[+-]\d+$/.test(x)) return 3;
+  if (/^[+-]\d+$/.test(x)) return 2;
+  if (GRID.test(x) || x === "") return 1;
+  return null;
+}
+
+/** `q` with `msg` noted as said; `ours` also counts how many times it went out. */
+function noted(q: Qso, msg: string, ours: boolean): Qso {
+  const i = msgIndex(msg);
+  if (i === null) return q;
+  const said = [...(q.said ?? [])];
+  said[i] = msg;
+  if (!ours) return { ...q, said };
+  const times = [...(q.times ?? [])];
+  times[i] = (times[i] ?? 0) + 1;
+  return { ...q, said, times };
 }
 
 /** The message to send now. */
@@ -74,7 +121,7 @@ export function message(q: Qso, me: Me): string {
     case "rreport": return `${head} R${q.report}`;
     case "rr73": return `${head} RR73`;
     case "73": return `${head} 73`;
-    case "wait73": return "";
+    case "check": return ""; // nothing goes out while we listen
   }
 }
 
@@ -107,25 +154,37 @@ export function replyTo(h: Heard, me: Me, mode: FtMode = "FT8"): Qso | null {
   const base = { report: formatReport(h.snr), even: !isEvenSlot(h.slotMs, mode), freq: Math.round(h.freq), done: false };
   if (t[0] === "CQ") {
     const dx = t.length >= 4 ? t[2] : t[1];
-    return dx ? { ...base, ...learned(t.length >= 3 ? t.at(-1)! : ""), step: "grid", dx } : null;
+    return dx ? noted({ ...base, ...learned(t.length >= 3 ? t.at(-1)! : ""), step: "grid", side: "answer", dx }, h.message, false) : null;
   }
   if (!isCall(t[0]) || !isCall(t[1])) return null;
   const known = { ...base, ...learned(t[2] ?? ""), dx: t[1] };
   if (t[0] === me.call) {
     const s = nextStep(t[2] ?? "");
     if (!s) return null;
-    return s === "done" ? { ...known, step: "73", done: true } : { ...known, step: s };
+    // what they sent tells the side: the one who called CQ sends the report and the RR73
+    const side: Side = s === "rreport" || s === "73" ? "answer" : "cq";
+    return noted(s === "done" ? { ...known, side, step: "73", done: true } : { ...known, side, step: s }, h.message, false);
   }
-  return { ...known, step: "grid", rcvd: undefined };
+  return { ...known, step: "grid", side: "answer", rcvd: undefined };
 }
 
-/** New decodes arrived: move on if the other station answered us. */
-export function advance(q: Qso, heard: Heard[], me: Me): Qso {
+/**
+ * New decodes arrived: move on if the other station answered us. While checking after our RR73,
+ * only their cycles count (`theirs`: the decodes are from a cycle they transmit in).
+ */
+export function advance(q: Qso, heard: Heard[], me: Me, check: { theirs: boolean; resend: number } = { theirs: true, resend: 0 }): Qso {
   if (q.done || !q.dx) return q;
-  if (q.step === "wait73") {
-    const got73 = heard.some((h) => words(h.message).join(" ") === `${me.call} ${q.dx} 73`);
-    const waited = (q.waited ?? 0) + 1;
-    return got73 || waited >= WAIT_73_SLOTS ? { ...q, done: true } : { ...q, waited };
+  if (q.step === "check") {
+    if (!check.theirs) return q;
+    const said = heard.map((h) => words(h.message)).filter((t) => t[0] === me.call && t[1] === q.dx).map((t) => t[2] ?? "");
+    const bye = heard.find((h) => { const t = words(h.message); return t[0] === me.call && t[1] === q.dx && ["73", "RR73", "RRR"].includes(t[2] ?? ""); });
+    if (bye) return noted({ ...q, done: true }, bye.message, false);
+    if (said.some((x) => /^R[+-]\d+$/.test(x))) {
+      const resent = q.resent ?? 0;
+      return resent < check.resend ? { ...q, step: "rr73", resent: resent + 1 } : { ...q, done: true, unconfirmed: true };
+    }
+    const left = (q.left ?? 1) - 1;
+    return left <= 0 ? { ...q, done: true } : { ...q, left };
   }
   for (const h of heard) {
     const t = words(h.message);
@@ -133,33 +192,64 @@ export function advance(q: Qso, heard: Heard[], me: Me): Qso {
     const s = nextStep(t[2] ?? "");
     if (!s) continue;
     const got = learned(t[2] ?? "");
-    if (s === "done") return { ...q, ...got, done: true };
+    if (s === "done") return noted({ ...q, ...got, done: true }, h.message, false);
     // their grid again means they did not get our report yet: keep sending it
     if (s === "report" && q.step !== "grid") continue;
     const report = q.step === "grid" ? formatReport(h.snr) : q.report;
-    if (s !== q.step) return { ...q, ...got, step: s, report };
+    if (s !== q.step) return noted({ ...q, ...got, step: s, report }, h.message, false);
   }
   return q;
 }
 
-/** A transmission ended: after RR73 we wait for their 73 (when `wait73`); our 73 closes the contact. */
-export function sent(q: Qso, msg: string, wait73 = true): Qso {
+/** A transmission ended. Our 73 (answering) closes the contact: their RR73 or RRR came first.
+ * Our RR73 (calling CQ) closes it too, or starts listening whether they copied it (`after.listen`). */
+export function sent(q: Qso, msg: string, after: AfterRr73 = { listen: 0, resend: 0 }): Qso {
   const last = msg.trim().split(/\s+/).at(-1);
+  q = noted(q, msg, true);
   if (!q.dx) return q;
-  if (last === "RR73") return wait73 ? { ...q, step: "wait73", waited: 0 } : { ...q, done: true };
+  if (last === "RR73") return after.listen > 0 ? { ...q, step: "check", left: after.listen } : { ...q, done: true };
   return last === "73" ? { ...q, done: true } : q;
 }
 
-/** Name of the step shown in the footer. */
-export function stepLabel(q: Qso): "cq" | "report" | "confirm" | "bye" | "73" {
-  switch (q.step) {
-    case "cq":
-    case "grid": return "cq";
-    case "report": return "report";
-    case "rreport": return "confirm";
-    case "wait73": return "73";
-    default: return "bye";
-  }
+/** The six messages of the exchange, named for the steps in the footer. */
+export const PILLS = ["cq", "grid", "report", "confirm", "got", "73"] as const;
+
+export interface Pill {
+  key: (typeof PILLS)[number];
+  /** We send this one (else they do). */
+  ours: boolean;
+  /** done: went out or came in; send: ours now; wait: theirs, listened for now; skip: passed without it; todo: later. */
+  state: "done" | "send" | "wait" | "skip" | "todo";
+  /** The message as it went out or came in (or will go out, for ours now). */
+  text?: string;
+  /** How many times ours went out, when more than once. */
+  times?: number;
+  /** Their 73 after our RR73: a courtesy the exchange does not need. */
+  optional: boolean;
+}
+
+/** The footer's steps: the six messages, who sends each, and where the contact stands. */
+export function pills(q: Qso, me: Me): Pill[] {
+  const side = q.side ?? "cq";
+  const said = q.said ?? [];
+  // the one going out now; while checking, ours (RR73) is out and their 73 is listened for
+  const now = q.step === "check" ? 5 : msgIndex(message(q, me)) ?? 0;
+  return PILLS.map((key, i) => {
+    const ours = side === "cq" ? i % 2 === 0 : i % 2 === 1;
+    const state: Pill["state"] =
+      q.step === "check" ? (i < 5 ? (said[i] ? "done" : "skip") : "wait")
+      : i < now ? (said[i] ? "done" : "skip")
+      : i === now ? (ours ? "send" : "wait")
+      : i === now + 1 ? "wait"
+      : "todo";
+    const times = ours ? q.times?.[i] : undefined;
+    return {
+      key, ours, state,
+      text: said[i] ?? (state === "send" ? message(q, me) : undefined),
+      ...(times && times > 1 ? { times } : {}),
+      optional: side === "cq" && i === 5,
+    };
+  });
 }
 
 /** Who to answer when several stations reply to our CQ. */

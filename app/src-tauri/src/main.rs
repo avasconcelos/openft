@@ -225,13 +225,16 @@ fn tx_start(
     even: bool,
     mode: String,
     cat_ptt: bool,
+    watchdog_cycles: u32,
 ) -> Result<(), String> {
     let mode: Mode = mode
         .parse()
         .map_err(|e: openft_core::ParseModeError| e.to_string())?;
+    // the person picks it in cycles; never off, so a forgotten transmission always ends
+    let watchdog_s = f64::from(watchdog_cycles.max(1)) * f64::from(mode.slot_seconds());
     applog::line(
         "tx",
-        &format!("start \"{message}\" {freq:.0} Hz {mode:?} even={even} cat_ptt={cat_ptt}"),
+        &format!("start \"{message}\" {freq:.0} Hz {mode:?} even={even} cat_ptt={cat_ptt} watchdog={watchdog_s:.0}s"),
     );
     with_tx(&state, |t| {
         // without its CAT connection the radio would never key: refuse
@@ -240,9 +243,10 @@ fn tx_start(
             applog::line("tx", "refused: PTT through CAT, but CAT is not connected");
             return Err("PTT is set to CAT, but the radio is not connected".to_string());
         }
-        t.tx.start(&message, freq, even, mode);
+        t.tx.start(&message, freq, even, mode, watchdog_s);
         Ok(())
-    })?
+    })
+    .inspect_err(|e| applog::line("tx", &format!("refused: {e}")))?
 }
 
 /// One line of "Test without transmitting". `ok`: None when it doesn't apply

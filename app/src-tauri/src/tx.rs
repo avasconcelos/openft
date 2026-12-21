@@ -22,7 +22,8 @@ const QUEUE_AHEAD_S: f64 = 0.4;
 pub const PTT_LEAD_S: f64 = 0.2;
 /// And kept keyed this long after the audio ends, so the last tone gets out.
 pub const PTT_TAIL_S: f64 = 0.2;
-/// Stop after this long without a user action, like WSJT-X's Tx watchdog.
+/// Stop after this long without a user action, like WSJT-X's Tx watchdog,
+/// unless the transmission was started with another limit.
 pub const WATCHDOG_S: f64 = 6.0 * 60.0;
 /// A tune (steady tone, to set ALC and check SWR) never lasts longer.
 pub const TUNE_S: f64 = 10.0;
@@ -105,6 +106,8 @@ struct Request {
 struct State {
     request: Option<Request>,
     last_user_s: f64,
+    /// The watchdog of the transmission in progress, s; 0 means [`WATCHDOG_S`].
+    watchdog_s: f64,
     /// Slot start (ms) and message of what is queued or playing.
     queued: Option<(i64, String)>,
     on_air: bool,
@@ -192,8 +195,9 @@ impl Tx {
     }
 
     /// User action: transmit `message` in `mode` from the next slot of the
-    /// chosen period.
-    pub fn start(&self, message: &str, freq_hz: f32, even: bool, mode: Mode) {
+    /// chosen period, stopping by itself after `watchdog_s` with no other
+    /// user action.
+    pub fn start(&self, message: &str, freq_hz: f32, even: bool, mode: Mode, watchdog_s: f64) {
         let mut s = self.lock();
         if s.tune.take().is_some() {
             self.output.stop();
@@ -210,10 +214,13 @@ impl Tx {
             even,
         });
         s.last_user_s = now_s();
+        s.watchdog_s = watchdog_s;
     }
 
     /// Auto-sequence: change the message for the next slots. Does nothing when
-    /// not transmitting, and does not count as a user action.
+    /// not transmitting, and does not count as a user action. An empty message
+    /// holds: the transmission stays armed but sends nothing, while the contact
+    /// listens for the answer to its last message.
     pub fn update(&self, message: &str) {
         if let Some(r) = self.lock().request.as_mut() {
             r.message = message.to_string();
@@ -327,7 +334,12 @@ fn tick(
     key: Option<&dyn Keyer>,
     emit: &dyn Fn(TxEvent),
 ) {
-    if s.request.is_some() && now - s.last_user_s > WATCHDOG_S {
+    let watchdog = if s.watchdog_s > 0.0 {
+        s.watchdog_s
+    } else {
+        WATCHDOG_S
+    };
+    if s.request.is_some() && now - s.last_user_s > watchdog {
         stop_now(s, out, key, emit);
         emit(TxEvent::Halted {
             why: Halt::Watchdog,
@@ -409,6 +421,13 @@ fn begin_tune(s: &mut State, now: f64, out: &dyn Output, freq_hz: f32, emit: &dy
 /// Encodes and queues the message for the next slot it can still make.
 fn queue(s: &mut State, now: f64, out: &dyn Output, emit: &dyn Fn(TxEvent)) {
     let Some(r) = s.request.clone() else { return };
+    if r.message.is_empty() {
+        // holding: a slot prepared before the hold came does not go out
+        if !s.on_air && s.queued.take().is_some() {
+            out.stop();
+        }
+        return;
+    }
     let slot = next_slot(now - TX_START_S, r.even, s.mode); // the slot we can still prepare
     let slot_ms = (slot * 1000.0).round() as i64;
     let ready = now >= slot + TX_START_S - QUEUE_AHEAD_S - 1.0;
@@ -794,9 +813,9 @@ mod tests {
     fn switching_mode_drops_what_was_queued_in_the_old_one() {
         let out: Arc<Fake> = Arc::default();
         let tx = Tx::new(out.clone(), Arc::new(|_| {}));
-        tx.start("CQ PY4KS GH80", 1500.0, true, Mode::Ft8);
+        tx.start("CQ PY4KS GH80", 1500.0, true, Mode::Ft8, WATCHDOG_S);
         let stops = *out.stops.lock().unwrap();
-        tx.start("CQ PY4KS GH80", 1500.0, true, Mode::Ft4);
+        tx.start("CQ PY4KS GH80", 1500.0, true, Mode::Ft4, WATCHDOG_S);
         assert_eq!(*out.stops.lock().unwrap(), stops + 1);
         assert_eq!(tx.lock().mode, Mode::Ft4);
     }
@@ -844,6 +863,45 @@ mod tests {
         let n = out.played.lock().unwrap().len();
         run(&mut s, &out, T0 + WATCHDOG_S + 1.0, T0 + WATCHDOG_S + 60.0);
         assert_eq!(out.played.lock().unwrap().len(), n);
+    }
+
+    #[test]
+    fn watchdog_follows_the_limit_the_transmission_started_with() {
+        let (mut s, out) = (State::default(), Fake::default());
+        request(&mut s, "CQ PY4KS GH80", true, T0);
+        s.watchdog_s = 60.0;
+        let ev = run(&mut s, &out, T0, T0 + 59.0);
+        assert!(!ev.iter().any(|e| matches!(e, TxEvent::Halted { .. })));
+        let ev = run(&mut s, &out, T0 + 59.0, T0 + 62.0);
+        assert!(ev.iter().any(|e| matches!(e, TxEvent::Halted { .. })));
+    }
+
+    #[test]
+    fn an_empty_message_holds_without_sending() {
+        let (mut s, out) = (State::default(), Fake::default());
+        request(&mut s, "K1ABC PY4KS RR73", true, T0 - 2.0);
+        // the next even slot is already prepared when the hold comes
+        run(&mut s, &out, T0 - 2.0, T0 - 0.5);
+        assert_eq!(out.played.lock().unwrap().len(), 1);
+        s.request.as_mut().unwrap().message.clear();
+        let ev = run(&mut s, &out, T0 - 0.5, T0 + 60.0);
+        assert!(
+            !ev.iter().any(|e| matches!(e, TxEvent::OnAir { .. })),
+            "{ev:?}"
+        );
+        assert!(
+            *out.stops.lock().unwrap() >= 1,
+            "the prepared slot was dropped"
+        );
+        assert_eq!(out.played.lock().unwrap().len(), 1);
+        assert!(s.request.is_some(), "still armed");
+        // a message again: it goes out in the next slot of its period
+        s.request.as_mut().unwrap().message = "K1ABC PY4KS RR73".into();
+        let ev = run(&mut s, &out, T0 + 60.0, T0 + 75.0);
+        assert!(
+            ev.iter().any(|e| matches!(e, TxEvent::OnAir { .. })),
+            "{ev:?}"
+        );
     }
 
     #[test]

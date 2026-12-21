@@ -30,9 +30,9 @@ function caller(h: Heard, me: Me): string | null {
 /**
  * The queue after a slot: new callers go to the end, known ones keep their place with their latest message,
  * and whoever is in `skip` (the station in contact, the one just worked) or was not heard for
- * QUEUE_KEEP_MS leaves. `nowMs` is the slot's start, so the queue follows the band's time.
+ * `keepMs` (set in cycles in Settings) leaves. `nowMs` is the slot's start, so the queue follows the band's time.
  */
-export function updateQueue(queue: Waiting[], heard: Caller[], me: Me, skip: (string | null)[], nowMs: number): Waiting[] {
+export function updateQueue(queue: Waiting[], heard: Caller[], me: Me, skip: (string | null)[], nowMs: number, keepMs = QUEUE_KEEP_MS): Waiting[] {
   const out = queue.map((w) => ({ ...w }));
   for (const h of heard) {
     const call = caller(h, me);
@@ -41,7 +41,7 @@ export function updateQueue(queue: Waiting[], heard: Caller[], me: Me, skip: (st
     if (known) known.heard = h;
     else out.push({ call, heard: h, firstMs: h.slotMs });
   }
-  return out.filter((w) => !skip.includes(w.call) && nowMs - w.heard.slotMs < QUEUE_KEEP_MS);
+  return out.filter((w) => !skip.includes(w.call) && nowMs - w.heard.slotMs < keepMs);
 }
 
 export const withoutCall = (queue: Waiting[], call: string) => queue.filter((w) => w.call !== call);
